@@ -90,6 +90,34 @@ The Makefile exposes `FPKG_FW_14_PLUS=1`. This raises the FPKG policy ceiling to
 
 </details>
 
+### 14.xx no-TF experimental build
+
+On 14.xx the hypervisor does not return a kernel-mode `#DB`, so the normal
+debug-register / single-step paths cannot complete. This branch adds a no-TF
+KELF/UELF path:
+
+```sh
+make -j"$(nproc)" \
+  KSTUFF_KELF_NO_TF=1 \
+  FPKG_FW_14_PLUS=1 \
+  KSTUFF_FPKG_P2=1
+```
+
+- `KSTUFF_KELF_NO_TF=1` builds the KELF trap/CR0 path using `savectx`/`resumectx`
+  and ret-terminated gadgets instead of TF single-step.
+- `FPKG_FW_14_PLUS=1` enables the 14.10 FPKG policy/profile tables.
+- `KSTUFF_FPKG_P2=1` enables the no-TF FPKG `verifyImage` path via `SblPfs:sx`
+  lock-owner poisoning and return hijack; it requires `KSTUFF_KELF_NO_TF=1`.
+
+Hardware-verified on a retail PS5 on firmware 14.10 with stock `elfldr`
+payload arguments: the build initializes, applies the ShellCore patches, and
+reports `FPKG patch installed successfully` after reboot. The non-debug build
+was stable across cold-boot test runs. Treat this as experimental: no-TF mode
+intentionally skips the normal debug-register/crypto hook paths, actual FPKG
+mount/launch testing is still required, and it is not part of the declared
+release firmware range.
+
+
 ## v1.05 highlights
 
 The [v1.05 release notes](https://github.com/EchoStretch/kstuff-ng/releases/tag/v1.05) report:
