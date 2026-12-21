@@ -39,6 +39,8 @@ static void relay_p2_scopes(uint64_t kdata_base, struct p2_scope_seen* seen)
         uint32_t td_state = 0;
         char name[16] = "-";
         // Thread structs come from a type-stable zone, so a stale td still reads as a thread.
+        if(td && (td >> 48) != 0xffff)
+            continue;
         if(td && (kernel_copyout(td + TD_STATE, &td_state, sizeof(td_state))
                || kernel_copyout(td + TD_WCHAN, &wchan, sizeof(wchan))
                || kernel_copyout(td + TD_WMESG, &wmesg, sizeof(wmesg))))
