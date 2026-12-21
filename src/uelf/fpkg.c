@@ -1899,6 +1899,8 @@ enum {
     FPKG_P2_FAIL_CLEAR_UNTRACKED = 1 << 14,
     /* A planted return tag was still outstanding when its scope was released. */
     FPKG_P2_FAIL_TAG_ABANDONED = 1 << 15,
+    /* Key-index hooks/emulation refused because the synthetic indices were not fully reserved. */
+    FPKG_P2_FAIL_IDX_UNRESERVED = 1 << 16,
 };
 
 static uint64_t fpkg_p2_lock_return(void)
@@ -2118,10 +2120,10 @@ static uint64_t fpkg_p2_scope_armed(uint64_t td)
  * cleanup, or the get_cmac failure path) frees only kstuff's reservation.
  * Holding the sx via the HELD owner tag excludes every kernel bitmap writer.
  */
-static void fpkg_p2_reserve_indices(void)
+static int fpkg_p2_reserve_indices(void)
 {
     if(!fpkg_p2_idx_cache_pa())
-        return;
+        return 1;
     uint64_t* word = (uint64_t*)(DMEM
         + __atomic_load_n(&shared_area.gp_probe.idx_lock_word_pa,
                           __ATOMIC_ACQUIRE));
@@ -2135,7 +2137,7 @@ static void fpkg_p2_reserve_indices(void)
                                               == FPKG_P2_IDX_RESERVED_ALL
     && !(__atomic_load_n(q3, __ATOMIC_ACQUIRE) & (masks[0] | masks[1]))
     && !(__atomic_load_n(q3 + 1, __ATOMIC_ACQUIRE) & masks[2]))
-        return;
+        return 0;
     uint64_t prev = 1;
     if(!__atomic_compare_exchange_n(word, &prev, KSTUFF_IDX_LOCK_HELD, 0,
                                     __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST))
@@ -2145,7 +2147,7 @@ static void fpkg_p2_reserve_indices(void)
                                         __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST))
         {
             fpkg_p2_idx_fail(FPKG_P2_IDX_FAIL_BUSY);
-            return;
+            return 1;
         }
     }
     uint64_t reserved = __atomic_load_n(&shared_area.gp_probe.idx_reserved,
@@ -2194,6 +2196,7 @@ static void fpkg_p2_reserve_indices(void)
     }
     if(failure)
         fpkg_p2_idx_fail(failure);
+    return failure || reserved != FPKG_P2_IDX_RESERVED_ALL;
 }
 
 static struct kstuff_fpkg_scope* fpkg_p2_current_scope(void)
@@ -2219,11 +2222,11 @@ static int fpkg_p2_arm(struct kstuff_fpkg_scope* scope, uint64_t locks)
         __atomic_store_n(&shared_area.gp_probe.lock_word_pa, phys,
                          __ATOMIC_RELEASE);
     }
-    if((locks & FPKG_P2_LOCK_IDX) && !fpkg_p2_idx_cache_pa())
-        locks &= ~FPKG_P2_LOCK_IDX;
     // Reserve before poisoning so the HELD acquisition normally finds the word free.
-    if(locks & FPKG_P2_LOCK_IDX)
-        fpkg_p2_reserve_indices();
+    // If the synthetic indices cannot be reserved, abort the arm instead of letting
+    // verifyImage hand them out while a native mount could own the same indices.
+    if((locks & FPKG_P2_LOCK_IDX) && fpkg_p2_reserve_indices())
+        return 0;
     __atomic_fetch_and(&scope->p2_armed, ~(uint64_t)FPKG_P2_IDX_DONE,
                        __ATOMIC_ACQ_REL);
     uint64_t added = locks & ~__atomic_fetch_or(&scope->p2_armed, locks,
@@ -2635,6 +2638,9 @@ static uint64_t fpkg_p2_emulate_verify_image(uint64_t* regs)
                         __ATOMIC_ACQUIRE)
     || !current_fpkg_plaintext_session_pending())
         return FPKG_P2_FAIL_NOT_PENDING;
+    if(__atomic_load_n(&shared_area.gp_probe.idx_reserved, __ATOMIC_ACQUIRE)
+                                            != FPKG_P2_IDX_RESERVED_ALL)
+        return FPKG_P2_FAIL_IDX_UNRESERVED;
 
     const uint64_t frame = regs[RBP];
     const uint64_t fih = regs[R14];
