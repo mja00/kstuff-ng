@@ -326,6 +326,10 @@ static int enter_fpkg_scope(uint64_t td, uint64_t kind)
                                         __ATOMIC_ACQ_REL,
                                         __ATOMIC_ACQUIRE))
             continue;
+#if KSTUFF_FPKG_P2
+        __atomic_store_n(&slot->p2_slot, 0, __ATOMIC_RELAXED);
+        __atomic_store_n(&slot->p2_armed, 0, __ATOMIC_RELAXED);
+#endif
         __atomic_store_n(&slot->state,
                          (1ull << FPKG_SCOPE_DEPTH_SHIFT) | kind,
                          __ATOMIC_RELEASE);
@@ -1893,6 +1897,8 @@ enum {
     FPKG_P2_FAIL_CLEAR_SCOPE = 1 << 12,
     FPKG_P2_FAIL_CLEAR_FRAME = 1 << 13,
     FPKG_P2_FAIL_CLEAR_UNTRACKED = 1 << 14,
+    /* A planted return tag was still outstanding when its scope was released. */
+    FPKG_P2_FAIL_TAG_ABANDONED = 1 << 15,
 };
 
 static uint64_t fpkg_p2_lock_return(void)
@@ -2256,6 +2262,7 @@ static void fpkg_p2_disarm_scope(struct kstuff_fpkg_scope* scope, uint64_t mask)
 static uint64_t fpkg_p2_find_return_slot(const uint64_t* regs,
                                          const uint64_t* targets,
                                          int count, int* which);
+static uint64_t fpkg_p2_tag_return(uint64_t tag);
 
 /*
  * 14.22 cleanup_a53io_pkg_keys (fpkg_pfs_cleanup_keys, 0x80573dd0) puts the
@@ -2436,6 +2443,22 @@ static void fpkg_p2_release_scope(struct kstuff_fpkg_scope* scope)
 {
     fpkg_p2_disarm_scope(scope, FPKG_P2_SCOPE_ALL);
     fpkg_p2_drop_cleanup(__atomic_load_n(&scope->td, __ATOMIC_ACQUIRE));
+    uint64_t slot = __atomic_exchange_n(&scope->p2_slot, 0, __ATOMIC_ACQ_REL);
+    if(!slot)
+        return;
+    // The tagged frame was abandoned with the scope (e.g. a lost exit hook):
+    // restore its real target when readable and drop the pending count so this
+    // scope slot can plant tags again.
+    uint64_t tag = 0;
+    if(!kpeek64_checked(slot, &tag))
+    {
+        uint64_t target = fpkg_p2_tag_return(tag);
+        if(target)
+            (void)copy_u64_to_kernel(slot, target);
+    }
+    __atomic_fetch_sub(&shared_area.gp_probe.p2_pending, 1, __ATOMIC_ACQ_REL);
+    __atomic_store_n(&shared_area.gp_probe.p2_last_failure,
+                     FPKG_P2_FAIL_TAG_ABANDONED, __ATOMIC_RELEASE);
 }
 
 void fpkg_p2_syscall_exit(uint64_t flags)
