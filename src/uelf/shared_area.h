@@ -174,6 +174,8 @@ struct kstuff_gp_probe
 #define KSTUFF_FPKG_P2_TAG 0xdeb5c0ffee000000ull
 /* Planted over sceSblPfsClearKey's sx_xlock return slot; the low bit keeps it apart from verifyImage's tag so each resumes at its own real return. */
 #define KSTUFF_FPKG_P2_CLEAR_TAG (KSTUFF_FPKG_P2_TAG | 1)
+/* Planted over verifySuperBlock's sx_xlock return slot for GAME_MOUNT. */
+#define KSTUFF_FPKG_P2_SUPER_TAG (KSTUFF_FPKG_P2_TAG | 2)
 /* Planted in the free "kms" index-allocator sx while an FPKG nmount is in flight. */
 #define KSTUFF_IDX_LOCK_POISON 0xdeb4c0ffee000000ull
 /* get_xts_index/get_cmac_index return-slot tag; the low nibble names the getter so the real return survives lost bookkeeping. */

@@ -1085,12 +1085,31 @@ static int install_shellcore_fpkg_hook(
                                  &fpkg_umount_entry))
         return shellcore_fpkg_fail("fpkg scope: wrapper placeholders mismatch");
 
-    uint64_t wrapper_base = remote_syscall(
-        pid, SYS_mmap, 0, SHELLCORE_FPKG_WRAPPER_MAP_SIZE,
-        PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON,
-        (uint64_t)-1, 0);
+    uint64_t wrapper_base = 0;
+    for(int attempt = 0; attempt < 25; attempt++)
+    {
+        wrapper_base = remote_syscall(
+            pid, SYS_mmap, 0, SHELLCORE_FPKG_WRAPPER_MAP_SIZE,
+            PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON,
+            (uint64_t)-1, 0);
+        if(wrapper_base >= 0x10000 && wrapper_base < 0x0000800000000000ull)
+            break;
+        char mb[160];
+        snprintf(mb, sizeof(mb),
+                 "fpkg scope: wrapper mmap attempt %d ret=0x%lx",
+                 attempt, (unsigned long)wrapper_base);
+        klog_printf("kstuff-ng: %s\n", mb);
+        usleep(20000);
+    }
     if(wrapper_base < 0x10000 || wrapper_base >= 0x0000800000000000ull)
+    {
+        char mb[160];
+        snprintf(mb, sizeof(mb),
+                 "fpkg scope: wrapper mmap failed ret=0x%lx",
+                 (unsigned long)wrapper_base);
+        klog_printf("kstuff-ng: %s\n", mb);
         return shellcore_fpkg_fail("fpkg scope: wrapper mmap failed");
+    }
     if(remote_syscall(pid, SYS_mlock, wrapper_base,
                       SHELLCORE_FPKG_WRAPPER_MAP_SIZE, 0, 0, 0, 0))
     {
@@ -2203,8 +2222,25 @@ int core_main(void* ds, int a, int b, uintptr_t c, uintptr_t d)
     copyin(offsets.sysentvec_ps4 + 14, &(const uint16_t[1]){0xdeb7}, 2); //ps4 sysentvec
 #endif
 #if KSTUFF_KELF_NO_TF
-    // The crypt #GP handlers clear CR0.TS through the single-step CR0 chain, so leave crypto unhooked.
-    klog_printf("kstuff-ng: DIAG H15 crypt poisoning skipped (no-TF)\n"); usleep(120000);
+    {
+        // no-TF now has a ret-terminated CR0/FPU chain (the same one verifySuperBlock's key derivation already uses), so the FPKG crypto #GP hook can be armed here too.
+        uint64_t xts_slot = offsets.crypt_singleton_array + 11*8 + 2*8;
+        uint64_t hmac_slot = offsets.crypt_singleton_array + 11*8 + 9*8;
+        uint64_t xts = kread8(xts_slot);
+        uint64_t hmac = kread8(hmac_slot);
+        int crypt_ok = (xts >> 48) == 0xffff && (hmac >> 48) == 0xffff;
+        if(crypt_ok)
+        {
+            copyin(xts_slot + 6, &(const uint16_t[1]){0xdeb7}, 2); //crypt xts
+            copyin(hmac_slot + 6, &(const uint16_t[1]){0xdeb7}, 2); //crypt hmac
+            klog_printf("kstuff-ng: DIAG H15 crypt singletons poisoned (no-TF) xts=0x%lx hmac=0x%lx\n",
+                        (unsigned long)xts, (unsigned long)hmac);
+        }
+        else
+            klog_printf("kstuff-ng: DIAG H15 crypt poison skipped (no-TF) unexpected slots xts=0x%lx hmac=0x%lx\n",
+                        (unsigned long)xts, (unsigned long)hmac);
+        usleep(120000);
+    }
 #else
     copyin(offsets.crypt_singleton_array + 11*8 + 2*8 + 6, &(const uint16_t[1]){0xdeb7}, 2); //crypt xts
     copyin(offsets.crypt_singleton_array + 11*8 + 9*8 + 6, &(const uint16_t[1]){0xdeb7}, 2); //crypt hmac
