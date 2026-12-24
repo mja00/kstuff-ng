@@ -43,6 +43,10 @@ static struct shellcore_patch shellcore_patches_1420_retail[] = {
     {0x7D3378, "\xeb", 1}, // PS4 PKG Installer Patch 4
     {0x7D70E2, "\xeb", 1}, // PS5 PKG Installer Patch 4
     {0x7DB6F0, "\x48\x31\xc0\xc3", 4}, // PKG Installer
+
+    // Launch gate: ignore trophyCheck/trophyInstall failures, as on 14.23. Sites come from the 14.23 dump, so they are byte-guarded.
+    {0x7F9F1C, "\x31\xc0\x90\x90\x90\x90", 6, "\x0f\x88\x6e\x0d\x00\x00\x4c\x8d\xbd\xe0\x7e\xff\xff", 13},
+    {0x820F4B, "\x90\x90", 2, "\x78\x07\xb3\x01\xe9\xc2\x00\x00\x00", 9},
 };
 
 static struct shellcore_patch shellcore_patches_1420_testkit[] = {

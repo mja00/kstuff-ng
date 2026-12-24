@@ -669,6 +669,9 @@ struct shellcore_patch
     uint64_t offset;
     char* data;
     size_t sz;
+    // Optional original bytes: a site not verified against that firmware's own dump is skipped unless they match.
+    char* expected;
+    size_t expected_sz;
 };
 
 /*
@@ -757,7 +760,11 @@ static void relocate_shellcore_patches(struct shellcore_patch* patches, size_t n
     static uint64_t start_nonreloc = (uint64_t)_start;
     uint64_t start = (uint64_t)_start;
     for(size_t i = 0; i < n_patches; i++)
+    {
         patches[i].data += start - start_nonreloc;
+        if(patches[i].expected)
+            patches[i].expected += start - start_nonreloc;
+    }
 }
 
 bool if_exists(const char *path) {
@@ -1654,6 +1661,24 @@ static int patch_shellcore(const struct shellcore_patch* patches, size_t n_patch
 
     for(size_t i = 0; i < n_patches; i++)
     {
+        if(patches[i].expected)
+        {
+            unsigned char original[16];
+            if(patches[i].expected_sz > sizeof(original)
+            || lock_shellcore_range(pid, shellcore_base + patches[i].offset,
+                                    patches[i].expected_sz, &locked)
+            || phys_copyout(original, shellcore_base + patches[i].offset,
+                            patches[i].expected_sz, dmap, cr3))
+                return -1;
+            if(!shellcore_bytes_equal(original,
+                                      (const unsigned char*)patches[i].expected,
+                                      patches[i].expected_sz))
+            {
+                klog_printf("kstuff-ng: ShellCore patch %lu off=0x%lx skipped: original bytes differ\n",
+                    (unsigned long)i, (unsigned long)patches[i].offset);
+                continue;
+            }
+        }
         if(lock_shellcore_range(pid, shellcore_base + patches[i].offset,
                                 patches[i].sz, &locked))
             return -1;
