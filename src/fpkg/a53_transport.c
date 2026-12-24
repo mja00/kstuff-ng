@@ -1551,7 +1551,7 @@ _Static_assert(MSGBUF_DMA_SOURCE_PA ==
 static int msgbuf_firmware_supported(uint32_t firmware) {
     return (firmware >= 0x11600000U && firmware <= 0x13600000U) ||
            firmware == 0x14000000U || firmware == 0x14100000U ||
-           firmware == 0x14200000U;
+           firmware == 0x14200000U || firmware == 0x14220000U;
 }
 
 static int direct_lane_layout_supported(void) {
@@ -2264,7 +2264,7 @@ int a53_transport_msgbuf_far_write(uint32_t firmware, uint64_t target,
         profile->worker_va + 0x87f00000ULL : 0;
     if (!profile || !msgbuf_firmware_supported(firmware) ||
         /* 14.20 measured: reads work but far-writes never reach the A53,
-         * same closed aperture as 14.23 — both install via alias-L2. */
+         * same closed aperture as 14.23 — 14.20/14.22 install via alias-L2. */
         firmware > 0x14100000U ||
         target != expected_target ||
         target < MSGBUF_DECI_PREFIX_SIZE ||

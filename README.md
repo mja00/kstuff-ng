@@ -86,7 +86,7 @@ The **v1.05 release declares firmware support from 1.00 to 13.60**. DevKit and T
 <details>
 <summary><strong>Developer note: the optional 14.xx build switch</strong></summary>
 
-The Makefile exposes `FPKG_FW_14_PLUS`. It enables the **14.10**, **14.20** and **14.23** FPKG policy/profile tables rather than every 14.xx version. This branch enables it by default; it is not a claim of released or console-tested compatibility. The 14.20 rows are derived from the 14.20 kernel offsets and the shared 14.x A53 layout, and the A53 addresses are re-verified against the live dispatch table at install time, but 14.20 has not been hardware-verified. See the [firmware policy](include/fpkg-firmware-policy.h) and [firmware profiles](include/fpkg-firmware-profile.h).
+The Makefile exposes `FPKG_FW_14_PLUS`. It enables the **14.10**, **14.20**, **14.22** and **14.23** FPKG policy/profile tables rather than every 14.xx version. This branch enables it by default; it is not a claim of released or console-tested compatibility. The 14.20 and 14.22 rows use the 14.23 MSGBUF/A53 handler placement and the alias-L2 bootstrap, and the A53 addresses are re-verified against the live dispatch table at install time. The 14.22 kernel addresses are checked against the 14.22 kernel image, but 14.22 has not been hardware-verified. See the [firmware policy](include/fpkg-firmware-policy.h) and [firmware profiles](include/fpkg-firmware-profile.h).
 
 </details>
 
@@ -98,7 +98,7 @@ KELF/UELF path. On this branch it is the default, so a plain `make -j"$(nproc)"`
 
 - `KSTUFF_KELF_NO_TF=1` builds the KELF trap/CR0 path using `savectx`/`resumectx`
   and ret-terminated gadgets instead of TF single-step.
-- `FPKG_FW_14_PLUS=1` enables the 14.10/14.20/14.23 FPKG policy/profile tables.
+- `FPKG_FW_14_PLUS=1` enables the 14.10/14.20/14.22/14.23 FPKG policy/profile tables.
 - `KSTUFF_FPKG_P2=1` enables the no-TF FPKG `verifyImage` path via `SblPfs:sx`
   lock-owner poisoning and return hijack; it requires `KSTUFF_KELF_NO_TF=1`.
 - `KSTUFF_FSELF_P3=1` enables no-TF FSELF (fake-signed executables) via `auth sm sx`

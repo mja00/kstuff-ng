@@ -665,6 +665,17 @@ static const struct fpkg_firmware_profile fpkg_firmware_profiles[] = {
      UINT64_C(0xffffffff80469ba8), UINT64_C(0xffffffff80581280),
      UINT64_C(0xffffffff807ad0b0), 0x198U, 0x1a0U,
      0x474U, 0x478U},
+    /* 14.22: kernel profile derived from kernel_1422.elf; shares the
+     * 14.20/14.23 A53 MSGBUF placement and alias-L2 bootstrap. */
+    {0x1422U, 0x6a09b0U, 0x6a13a2U, 0x6a1086U,
+     0x12bU, 0x15bU, FPKG_REG_R13, FPKG_REG_R14,
+     FPKG_REG_R15, FPKG_REG_RBX, 0xaU,
+     FPKG_VERIFY_SUCCESS_PACKED_STACK_150,
+     UINT64_C(0xffffffff80210000), UINT64_C(0xffffffff80ef0000),
+     UINT64_C(0xffffffff83bda778), UINT64_C(0xffffffff804655f0),
+     UINT64_C(0xffffffff804655f8), UINT64_C(0xffffffff80581230),
+     UINT64_C(0xffffffff807ad6a0), 0x198U, 0x1a0U,
+     0x474U, 0x478U},
     {0x1423U, 0x6a09b0U, 0x6a13a2U, 0x6a1086U,
      0x12bU, 0x15bU, FPKG_REG_R13, FPKG_REG_R14,
      FPKG_REG_R15, FPKG_REG_RBX, 0xaU,
