@@ -28,38 +28,18 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             build-essential binutils clang-18 lld-18 llvm-18 nasm yasm unzip
 
-      - name: Resolve latest PS5 Payload SDK
+      - name: Build pinned PS5 Payload SDK
         env:
-          GH_TOKEN: ${{ github.token }}
+          SDK_REPO: https://github.com/ps5-payload-dev/sdk.git
+          # Release v0.50 has no 14.23 case in crt/kernel.c, so payloads linked against it die before main() there.
+          SDK_COMMIT: dfcd88c5b30c6afd60a8ee771e46fef23e6a6aa0
         run: |
-          gh api repos/ps5-payload-dev/sdk/releases/latest > "$RUNNER_TEMP/sdk-release.json"
-          python3 - <<'PY'
-          import json
-          import os
-          import re
-
-          with open(os.path.join(os.environ['RUNNER_TEMP'], 'sdk-release.json'), encoding='utf-8') as source:
-              release = json.load(source)
-          assets = [asset for asset in release['assets'] if asset['name'] == 'ps5-payload-sdk.zip']
-          if len(assets) != 1:
-              raise SystemExit('latest SDK release must contain exactly one ps5-payload-sdk.zip')
-          asset = assets[0]
-          url = asset['browser_download_url']
-          digest = asset.get('digest') or ''
-          if not url.startswith('https://github.com/ps5-payload-dev/sdk/releases/download/'):
-              raise SystemExit('unexpected SDK asset URL')
-          if not re.fullmatch(r'sha256:[0-9a-fA-F]{64}', digest):
-              raise SystemExit('latest SDK asset has no SHA-256 digest')
-          with open(os.environ['GITHUB_ENV'], 'a', encoding='utf-8') as output:
-              output.write(f'SDK_URL={url}\nSDK_SHA256={digest[7:]}\n')
-          print(f"PS5 Payload SDK: {release['tag_name']}")
-          PY
-
-      - name: Install latest PS5 Payload SDK
-        run: |
-          curl --fail --location --retry 3 "$SDK_URL" -o "$RUNNER_TEMP/ps5-payload-sdk.zip"
-          printf '%s  %s\n' "$SDK_SHA256" "$RUNNER_TEMP/ps5-payload-sdk.zip" | sha256sum --check
-          unzip -q "$RUNNER_TEMP/ps5-payload-sdk.zip" -d "$RUNNER_TEMP"
+          # The SDK build looks for unversioned llvm-config/llvm-ar.
+          export PATH="/usr/lib/llvm-18/bin:$PATH"
+          git clone "$SDK_REPO" "$RUNNER_TEMP/sdk-src"
+          git -C "$RUNNER_TEMP/sdk-src" checkout --detach "$SDK_COMMIT"
+          make -C "$RUNNER_TEMP/sdk-src" \
+            DESTDIR="$RUNNER_TEMP/ps5-payload-sdk" -j"$(nproc)" install
           test -f "$RUNNER_TEMP/ps5-payload-sdk/toolchain/prospero.mk"
           echo "PS5_PAYLOAD_SDK=$RUNNER_TEMP/ps5-payload-sdk" >> "$GITHUB_ENV"
 
