@@ -261,6 +261,9 @@ enum {
  */
 int try_emulate_npdrm_ioctl(uint64_t* regs, uint64_t com)
 {
+    /* sys_ioctl masks the request to 32 bits, so a sign-extended request still
+     * reaches the npdrm driver; match on the same masked value. */
+    com = (uint32_t)com;
     if(com != NPDRM_IOCTL_VERIFY && com != NPDRM_IOCTL_DECRYPT
     && com != NPDRM_IOCTL_DECRYPT16)
         return 0;
@@ -366,6 +369,12 @@ int try_emulate_npdrm_ioctl(uint64_t* regs, uint64_t com)
         return 0;
     }
 
+    /* Set the return value first: it is a kernel write that essentially never
+     * fails, and if a later user store somehow does, the native ioctl re-runs
+     * and overwrites it. */
+    if(copy_u64_to_kernel(regs[RDI] + td_retval, 0))
+        return 0;
+
     if(out_uva && copy_to_user_va(out_uva, &output, sizeof(output)))
     {
         METRIC_INC(npdrm_ioctl_user_fault);
@@ -383,9 +392,7 @@ int try_emulate_npdrm_ioctl(uint64_t* regs, uint64_t com)
         return 0;
     }
 
-    /* Complete sys_ioctl with retval 0, skipping the native SAMU path. */
-    if(copy_u64_to_kernel(regs[RDI] + td_retval, 0))
-        return 0;
+    /* Complete sys_ioctl, skipping the native SAMU path. */
     regs[RAX] = 0;
     regs[RSP] += 8;
     regs[RIP] = (uint64_t)syscall_after;
@@ -431,6 +438,7 @@ void handle_ioctl_syscall(uint64_t *regs)
 #endif
 #if KSTUFF_KELF_NO_TF
         /* Emulate npdrm verify/decrypt here; anything else returns to native. */
+        observe_syscall_armed(KSTUFF_SYSCALL_IOCTL);
         try_emulate_npdrm_ioctl(regs, com);
         return;
 #endif
