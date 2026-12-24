@@ -32,6 +32,14 @@ static inline int uelf_dmem_range_valid(uint64_t address, uint64_t size)
 }
 
 int virt2phys(uint64_t addr, uint64_t* phys, uint64_t* phys_limit);
+/* Walk the trapping process' pmap for a user virtual address, enforcing the
+ * user (US) bit on every level and, when writing, the writable (RW) bit too, so
+ * a bad or read-only/COW pointer can never be read out of kernel space or
+ * physically overwritten. */
+int virt2phys_user(uint64_t addr, int need_write, uint64_t* phys, uint64_t* phys_limit);
+int copy_from_user_va(void* dst, uint64_t uva, uint64_t sz);
+int copy_to_user_va(uint64_t uva, const void* src, uint64_t sz);
+int user_va_writable(uint64_t uva, uint64_t sz);
 int copy_from_kernel(void* dst, uint64_t src, uint64_t sz);
 int copy_to_kernel(uint64_t dst, const void* src, uint64_t sz);
 int copy_u16_from_kernel(uint16_t* dst, uint64_t src);

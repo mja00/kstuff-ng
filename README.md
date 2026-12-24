@@ -104,6 +104,12 @@ KELF/UELF path. On this branch it is the default, so a plain `make -j"$(nproc)"`
 - `KSTUFF_FSELF_P3=1` enables no-TF FSELF (fake-signed executables) via `auth sm sx`
   lock-owner poisoning; `KSTUFF_FSELF_P3_NOXO=1` keeps fake-signed modules off the
   execute-only load path.
+- No-TF npdrm: the ShellCore `ioctl` hook emulates the npdrm verify/decrypt
+  commands (`0xC0204E0D`/`0E`/`16`) for debug RIFs at the syscall entry, since
+  the debug-register mailbox hook cannot be armed on 14.xx. It forces the fake
+  license's `endTimestamp` to `INT64_MAX` so an expired entitlement no longer
+  shadows it, and falls through to the native ioctl for any other RIF. This is
+  automatic under `KSTUFF_KELF_NO_TF`; no separate flag.
 - `KSTUFF_KLOGK` (on whenever P2 or P3 is) writes `kstuff-k:` event lines into the kernel log.
 
 To build for firmware that still has working single-step, turn the no-TF set off:
@@ -117,9 +123,10 @@ Hardware-verified on a retail PS5 on firmware 14.10 with stock `elfldr`
 payload arguments: the build initializes, applies the ShellCore patches, and
 reports `FPKG patch installed successfully` after reboot. The non-debug build
 was stable across cold-boot test runs. Treat this as experimental: no-TF mode
-intentionally skips the normal debug-register/crypto hook paths, actual FPKG
-mount/launch testing is still required, and it is not part of the declared
-release firmware range.
+replaces the hardware debug-register hooks with lock-owner poisoning and
+syscall-entry emulation (the crypto `#GP` hooks are still armed, via the
+ret-terminated CR0 chain); actual FPKG mount/launch testing is still required,
+and it is not part of the declared release firmware range.
 
 
 ## v1.05 highlights

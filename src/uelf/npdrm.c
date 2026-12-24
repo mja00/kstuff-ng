@@ -6,6 +6,7 @@
 #include "npdrm.h"
 #include "log.h"
 #include "fpu.h"
+#include "klogk.h"
 #include "sha256.h"
 
 #include <isa-l_crypto/aes_cbc.h>
@@ -14,6 +15,42 @@
 extern char sceSblServiceMailbox_lr_npdrm_cmd_5[];
 extern char sceSblServiceMailbox_lr_npdrm_cmd_6[];
 extern char sceSblServiceMailbox[];
+#if KSTUFF_KELF_NO_TF
+extern char syscall_after[];
+#endif
+
+/* Byte-swap a validated debug RIF into the kernel's RifOutput layout.  The
+ * no-TF ioctl path forces endTimestamp to INT64_MAX: ShellCore's license gate
+ * rejects any end time that is not INT64_MAX, which is what shadows a fake
+ * license behind an expired real entitlement. */
+static void build_rif_output(const struct Rif* rif, struct RifOutput* output,
+                             int force_max_endtime)
+{
+    output->version = __builtin_bswap16(rif->version);
+    output->unk04 = __builtin_bswap16(rif->unk06);
+    output->psnid = __builtin_bswap64(rif->psnid);
+    output->startTimestamp = __builtin_bswap64(rif->startTimestamp);
+    output->endTimestamp = force_max_endtime ? 0x7fffffffffffffffull
+                                             : __builtin_bswap64(rif->endTimestamp);
+    output->extraFlags = __builtin_bswap64(rif->extraFlags);
+    output->type = __builtin_bswap16(rif->type);
+    output->contentType = __builtin_bswap16(rif->contentType);
+    output->skuFlag = __builtin_bswap16(rif->skuFlag);
+    output->unk34 = __builtin_bswap32(rif->unk60);
+    output->unk38 = __builtin_bswap32(rif->unk64);
+    output->unk3C = 0;
+    output->unk40 = 0;
+    output->unk44 = 0;
+    memcpy(output->contentId, rif->contentId, sizeof(output->contentId));
+    memcpy(output->rifIv, rif->rifIv, sizeof(output->rifIv));
+    output->unk88 = __builtin_bswap32(rif->unk70);
+    output->unk8C = __builtin_bswap32(rif->unk74);
+    output->unk90 = __builtin_bswap32(rif->unk78);
+    output->unk94 = __builtin_bswap32(rif->unk7C);
+    memcpy(output->unk98, rif->unk80, sizeof(output->unk98));
+    if (output->skuFlag == 2)
+        output->skuFlag = 1;
+}
 
 static const uint8_t rif_debug_key[] = {0x96, 0xC2, 0x26, 0x8D, 0x69, 0x26, 0x1C, 0x8B, 0x1E, 0x3B, 0x6B, 0xFF, 0x2F, 0xE0, 0x4E, 0x12};
 
@@ -180,29 +217,7 @@ int try_handle_npdrm_mailbox(uint64_t *regs, uint64_t lr)
     }
 
     struct RifOutput output;
-    output.version = __builtin_bswap16(rif->version);
-    output.unk04 = __builtin_bswap16(rif->unk06);
-    output.psnid = __builtin_bswap64(rif->psnid);
-    output.startTimestamp = __builtin_bswap64(rif->startTimestamp);
-    output.endTimestamp = __builtin_bswap64(rif->endTimestamp);
-    output.extraFlags = __builtin_bswap64(rif->extraFlags);
-    output.type = __builtin_bswap16(rif->type);
-    output.contentType = __builtin_bswap16(rif->contentType);
-    output.skuFlag = __builtin_bswap16(rif->skuFlag);
-    output.unk34 = __builtin_bswap32(rif->unk60);
-    output.unk38 = __builtin_bswap32(rif->unk64);
-    output.unk3C = 0;
-    output.unk40 = 0;
-    output.unk44 = 0;
-    memcpy(output.contentId, rif->contentId, sizeof(output.contentId));
-    memcpy(output.rifIv, rif->rifIv, sizeof(output.rifIv));
-    output.unk88 = __builtin_bswap32(rif->unk70);
-    output.unk8C = __builtin_bswap32(rif->unk74);
-    output.unk90 = __builtin_bswap32(rif->unk78);
-    output.unk94 = __builtin_bswap32(rif->unk7C);
-    memcpy(output.unk98, rif->unk80, sizeof(output.unk98));
-    if (output.skuFlag == 2)
-        output.skuFlag = 1;
+    build_rif_output(rif, &output, 0);
 
     memcpy(DMEM + rif_pa + __builtin_offsetof(struct RifCmd56MemoryLayout, output), &output, sizeof(output));
     METRIC_INC(npdrm_mailbox_emulated);
@@ -228,9 +243,163 @@ int try_handle_npdrm_mailbox(uint64_t *regs, uint64_t lr)
 #undef RETURN_NPDRM
 }
 
+#if KSTUFF_KELF_NO_TF
+enum {
+    NPDRM_IOCTL_VERIFY    = 0xC0204E0D, /* RifManager verify  -> SAMU msg 5 */
+    NPDRM_IOCTL_DECRYPT   = 0xC0204E0E, /* decrypt, emits keys -> SAMU msg 6 */
+    NPDRM_IOCTL_DECRYPT16 = 0xC0204E16, /* decrypt, no keys    -> SAMU msg 6 */
+};
+
+/*
+ * No-TF npdrm emulation.  The DR era armed a breakpoint on sceSblServiceMailbox
+ * and emulated SAMU at the mailbox; on 14.xx a DR write faults (#SX), so this
+ * runs at the ioctl syscall entry instead, before the native handler.  It
+ * reads the caller's INOUT argument and RIF straight from user memory, and only
+ * acts on debug RIFs (type 2, SHA-256(contentId)[0:16] == rifIv).  Any other
+ * RIF or any fault before the first store returns 0 so the native ioctl runs
+ * and fails exactly as before.  Returns 1 once the syscall is completed.
+ */
+int try_emulate_npdrm_ioctl(uint64_t* regs, uint64_t com)
+{
+    if(com != NPDRM_IOCTL_VERIFY && com != NPDRM_IOCTL_DECRYPT
+    && com != NPDRM_IOCTL_DECRYPT16)
+        return 0;
+    const int is_decrypt = (com != NPDRM_IOCTL_VERIFY);
+    METRIC_INC(npdrm_ioctl_dispatched);
+
+    struct ioctl_args uap;
+    if(copy_from_kernel(&uap, regs[RSI], sizeof(uap)))
+        return 0;
+    const uint64_t arg_uva = (uint64_t)uap.data;
+
+    /* INOUT argument (0x20 bytes) still in user memory; the kernel copy has not
+     * happened yet because the native ioctl has not run. */
+    uint64_t arg[4];
+    if(copy_from_user_va(arg, arg_uva, sizeof(arg)))
+    {
+        METRIC_INC(npdrm_ioctl_user_fault);
+        return 0;
+    }
+
+    uint64_t keys_uva, out_uva, in_uva;
+    if(is_decrypt)
+    {
+        keys_uva = (com == NPDRM_IOCTL_DECRYPT) ? arg[0] : 0; /* 0x16 never emits keys */
+        out_uva  = arg[1];
+        in_uva   = arg[2];
+    }
+    else
+    {
+        keys_uva = 0;
+        out_uva  = arg[0];
+        in_uva   = arg[1];
+    }
+    const uint64_t status_uva = arg_uva + 0x18;
+
+    if(!in_uva)
+        return 0;
+
+    struct Rif rif;
+    if(copy_from_user_va(&rif, in_uva, sizeof(rif)))
+    {
+        METRIC_INC(npdrm_ioctl_user_fault);
+        return 0;
+    }
+
+    if(rif.type != 0x2) /* not a debug RIF: leave it to the native handler */
+    {
+        METRIC_INC(npdrm_ioctl_not_debug);
+        return 0;
+    }
+
+    if(uelf_fpu_enter())
+    {
+        METRIC_INC(npdrm_reject_fpu_fail);
+        return 0;
+    }
+    uint8_t contentid_hash[32];
+    if(sha256_buffer_fpu_held(rif.contentId, sizeof(rif.contentId), contentid_hash))
+    {
+        uelf_fpu_exit();
+        return 0;
+    }
+    if(memcmp(contentid_hash, rif.rifIv, 16) != 0)
+    {
+        uelf_fpu_exit();
+        METRIC_INC(npdrm_ioctl_not_debug);
+        return 0;
+    }
+
+    uint8_t keys_out[0x40];
+    if(is_decrypt)
+    {
+        uint8_t decrypted_secret[sizeof(rif.rifSecret)];
+        if(aes_cbc_128_decrypt_rif_debug_fpu_held(decrypted_secret, rif.rifSecret,
+                                                  sizeof(rif.rifSecret), rif.rifIv))
+        {
+            uelf_fpu_exit();
+            METRIC_INC(npdrm_ioctl_decrypt_fail);
+            return 0;
+        }
+        if(memcmp(contentid_hash + 16, decrypted_secret, 16) != 0)
+        {
+            uelf_fpu_exit();
+            METRIC_INC(npdrm_ioctl_decrypt_fail);
+            return 0;
+        }
+        /* keys buffer: 0x20 zero bytes then the decrypted key pair. */
+        memset(keys_out, 0, 0x20);
+        memcpy(keys_out + 0x20, decrypted_secret + 0x70, 0x20);
+    }
+    uelf_fpu_exit();
+
+    struct RifOutput output;
+    build_rif_output(&rif, &output, 1);
+
+    /* Confirm every destination is present and writable before the first store,
+     * so a read-only/COW page aborts the emulation with nothing written. */
+    if((out_uva && user_va_writable(out_uva, sizeof(output)))
+    || (keys_uva && user_va_writable(keys_uva, sizeof(keys_out)))
+    || user_va_writable(status_uva, sizeof(uint32_t)))
+    {
+        METRIC_INC(npdrm_ioctl_user_fault);
+        return 0;
+    }
+
+    if(out_uva && copy_to_user_va(out_uva, &output, sizeof(output)))
+    {
+        METRIC_INC(npdrm_ioctl_user_fault);
+        return 0;
+    }
+    if(keys_uva && copy_to_user_va(keys_uva, keys_out, sizeof(keys_out)))
+    {
+        METRIC_INC(npdrm_ioctl_user_fault);
+        return 0;
+    }
+    const uint32_t status_ok = 0;
+    if(copy_to_user_va(status_uva, &status_ok, sizeof(status_ok)))
+    {
+        METRIC_INC(npdrm_ioctl_user_fault);
+        return 0;
+    }
+
+    /* Complete sys_ioctl with retval 0, skipping the native SAMU path. */
+    if(copy_u64_to_kernel(regs[RDI] + td_retval, 0))
+        return 0;
+    regs[RAX] = 0;
+    regs[RSP] += 8;
+    regs[RIP] = (uint64_t)syscall_after;
+
+    METRIC_INC(npdrm_ioctl_emulated);
+    observe_current_syscall_emulated();
+    KLOGK(KLOGK_ROUTINE, "npdrm ioctl emu com=0x%x dec=%d", (unsigned)com, is_decrypt);
+    return 1;
+}
+#else
 static const uint64_t dbgregs_for_ioctl[6] = {
     (uint64_t)sceSblServiceMailbox, 0, 0, 0,
     0, 0x401};
+#endif
 
 void handle_ioctl_syscall(uint64_t *regs)
 {
@@ -241,6 +410,10 @@ void handle_ioctl_syscall(uint64_t *regs)
     if(copy_from_kernel(&uap, regs[RSI], sizeof(uap)))
     {
         METRIC_INC(ioctl_prefilter_copy_in_fail_open);
+#if KSTUFF_KELF_NO_TF
+        /* No mailbox DR to arm on 14.xx; let the native ioctl run. */
+        return;
+#endif
     }
     else
     {
@@ -256,7 +429,14 @@ void handle_ioctl_syscall(uint64_t *regs)
         s_current_ioctl_state.valid = 1;
         observe_ioctl_com_total(com);
 #endif
+#if KSTUFF_KELF_NO_TF
+        /* Emulate npdrm verify/decrypt here; anything else returns to native. */
+        try_emulate_npdrm_ioctl(regs, com);
+        return;
+#endif
     }
+#if !KSTUFF_KELF_NO_TF
     observe_syscall_armed(KSTUFF_SYSCALL_IOCTL);
     start_syscall_with_dbgregs(regs, dbgregs_for_ioctl);
+#endif
 }

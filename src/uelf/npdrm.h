@@ -83,6 +83,9 @@ struct RifCmd56MemoryLayout
 };
 
 int try_handle_npdrm_mailbox(uint64_t *regs, uint64_t lr);
+#if KSTUFF_KELF_NO_TF
+int try_emulate_npdrm_ioctl(uint64_t *regs, uint64_t com);
+#endif
 void handle_ioctl_syscall(uint64_t *regs);
 #if KSTUFF_OBS
 void finish_npdrm_ioctl_state(void);

@@ -2099,9 +2099,10 @@ int core_main(void* ds, int a, int b, uintptr_t c, uintptr_t d)
     };
 #if KSTUFF_FPKG_P2
     // FPKG nmount arms the SblPfs:sx poison and its exit frame disarms it; neither touches a debug register.
-    static const int extra_syscalls_to_hook_for_shellcore[] = { SYS_getppid, SYS_nmount, SYS_unmount };
+    // ioctl is emulated in userland (npdrm verify/decrypt); its exit arms no debug register either.
+    static const int extra_syscalls_to_hook_for_shellcore[] = { SYS_getppid, SYS_nmount, SYS_unmount, SYS_ioctl };
 #else
-    static const int extra_syscalls_to_hook_for_shellcore[] = { SYS_getppid };
+    static const int extra_syscalls_to_hook_for_shellcore[] = { SYS_getppid, SYS_ioctl };
 #endif
     static const int num_syscalls_to_hook_for_ps4 = sizeof(syscalls_to_hook_for_ps4) / sizeof(syscalls_to_hook_for_ps4[0]);
     static const int num_syscalls_to_hook_for_ps5 = sizeof(syscalls_to_hook_for_ps5) / sizeof(syscalls_to_hook_for_ps5[0]);

@@ -455,7 +455,7 @@ struct kstuff_metrics
     uint64_t syscall_get_fpkg_sdk_compiled_version_armed;
     uint64_t syscall_get_fpkg_sdk_compiled_version_trap;
     uint64_t syscall_get_fpkg_sdk_compiled_version_emulated;
-    uint64_t reserved_syscall_metrics[6];
+    uint64_t reserved_syscall_metrics[2];
     uint64_t syscall_nmount_armed;
     uint64_t syscall_nmount_trap;
     uint64_t syscall_nmount_emulated;
@@ -549,7 +549,11 @@ struct kstuff_metrics
     uint64_t npdrm_debug_rif_matches;
     uint64_t npdrm_reject_bad_lr;
     uint64_t npdrm_reject_copy_in_fail;
-    uint64_t reserved_npdrm_metric;
+    uint64_t npdrm_ioctl_dispatched;
+    uint64_t npdrm_ioctl_emulated;
+    uint64_t npdrm_ioctl_not_debug;
+    uint64_t npdrm_ioctl_user_fault;
+    uint64_t npdrm_ioctl_decrypt_fail;
     uint64_t npdrm_reject_bad_rif_type;
     uint64_t npdrm_reject_fpu_fail;
     uint64_t npdrm_reject_bad_hash;
