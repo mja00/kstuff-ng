@@ -1902,6 +1902,8 @@ enum {
     FPKG_P2_FAIL_SUPER_DERIVE = 1 << 18,
     FPKG_P2_FAIL_SUPER_KEYS = 1 << 19,
     FPKG_P2_FAIL_SUPER_COPY = 1 << 20,
+    /* ClearKey's own return could not be hooked, so its stock result stands and the fake keys stay registered. */
+    FPKG_P2_FAIL_CLEAR_RETURN = 1 << 21,
 };
 
 static uint64_t fpkg_p2_lock_return(void)
@@ -2558,8 +2560,9 @@ static int fpkg_p2_hijack_lock_return(const uint64_t* regs, uint64_t td)
         targets[0] = fpkg_p2_lock_return();
         tags[0] = KSTUFF_FPKG_P2_TAG;
     }
-    // A failed FPKG nmount rolls back through ClearKey inside the mount syscall; GAME_UNMOUNT also clears the legacy fake-key pair.
+    // A failed nmount rolls back through ClearKey inside the mount syscall, so mount scopes take that target too.
     if(kind == KSTUFF_FPKG_SCOPE_FPKG_MOUNT
+    || kind == KSTUFF_FPKG_SCOPE_GAME_MOUNT
     || kind == KSTUFF_FPKG_SCOPE_FPKG_UNMOUNT
     || kind == KSTUFF_FPKG_SCOPE_GAME_UNMOUNT)
     {
@@ -2789,14 +2792,6 @@ static uint64_t fpkg_p2_emulate_key_index(uint64_t* regs, int cmac)
     return 0;
 }
 
-/*
- * State at sceSblPfsClearKey's sx_xlock return (14.22 0x80490088): the thread
- * owns SblPfs:sx, r14 = a1 = pfs+0x474 (XTS handle), r15 = a2 = pfs+0x478
- * (CMAC handle), both zero-extended (0x80dbeb30 tail-calls ClearKey), ebx = 0,
- * [rbp-0xb8] == -1 and rsp == rbp-0xc0.  The DR-era resume (14.22 0x804902eb)
- * reloads r12, skips the handle free, unlocks SblPfs:sx, checks the canary and
- * returns ebx, so nothing between the lock and the resume needs undoing.
- */
 static uint64_t fpkg_p2_emulate_verify_superblock(uint64_t* regs)
 {
     const uint64_t rbp = regs[RBP];
@@ -2825,23 +2820,11 @@ static uint64_t fpkg_p2_emulate_verify_superblock(uint64_t* regs)
     uint8_t crypt_seed[16];
     if(copy_from_kernel(crypt_seed, sblock + 0x370, sizeof(crypt_seed)))
         return FPKG_P2_FAIL_SUPER_SEED;
-    const uint64_t candidates[2] = { regs[R13], regs[RBX] };
     uint8_t eekpfs[256];
     uint8_t ek[32] = {0}, sk[32] = {0};
-    int candidate = -1;
-    for(int i = 0; i < 2; i++)
-    {
-        if(!is_kernel_pointer(candidates[i]))
-            continue;
-        if(copy_from_kernel(eekpfs, candidates[i], sizeof(eekpfs)))
-            continue;
-        if(pfs_derive_fake_keys(eekpfs, crypt_seed, ek, sk))
-        {
-            candidate = i;
-            break;
-        }
-    }
-    if(candidate < 0)
+    if(!is_kernel_pointer(regs[R13])
+    || copy_from_kernel(eekpfs, regs[R13], sizeof(eekpfs))
+    || !pfs_derive_fake_keys(eekpfs, crypt_seed, ek, sk))
         return FPKG_P2_FAIL_SUPER_DERIVE;
     int key1 = register_fake_key(ek);
     if(key1 < 0)
@@ -2874,6 +2857,57 @@ static uint64_t fpkg_p2_emulate_verify_superblock(uint64_t* regs)
     return 0;
 }
 
+/*
+ * verifySuperBlock registered the fake pair with the kernel's mount-key and
+ * PFS-key trees, so stock ClearKey has to run to take it out again; both trees
+ * refuse a duplicate handle with EEXIST.  Only its result is wrong, because
+ * the secure module never issued these handles, so hook ClearKey's own return.
+ */
+static uint64_t fpkg_p2_hook_clear_return(const uint64_t* regs,
+                                          struct kstuff_fpkg_scope* scope)
+{
+    const uint64_t slot = regs[RBP] + 8;
+    uint64_t ret;
+    if(kpeek64_checked(slot, &ret) || !is_kernel_pointer(ret))
+        return FPKG_P2_FAIL_CLEAR_RETURN;
+    // The tag can fault as soon as it is planted, so the state it needs goes first.
+    __atomic_store_n(&scope->p2_clear_pair,
+                     (regs[R14] << 32) | (uint32_t)regs[R15],
+                     __ATOMIC_RELAXED);
+    __atomic_store_n(&scope->p2_clear_return, ret, __ATOMIC_RELEASE);
+    if(!fpkg_p2_plant_tag(scope, slot, KSTUFF_FPKG_P2_CLEAR_RET_TAG))
+    {
+        __atomic_store_n(&scope->p2_clear_return, 0, __ATOMIC_RELEASE);
+        return FPKG_P2_FAIL_CLEAR_RETURN;
+    }
+    return 0;
+}
+
+/* ClearKey has dropped the pair and SblPfs:sx, so its handles can be reused from here on. */
+static uint64_t fpkg_p2_finish_clear_key(uint64_t* regs,
+                                         struct kstuff_fpkg_scope* scope)
+{
+    const uint64_t pair = __atomic_load_n(&scope->p2_clear_pair,
+                                          __ATOMIC_RELAXED);
+    KLOGK(KLOGK_ROUTINE, "P2 clear fake pair=%lx stock rc=0x%lx", pair,
+          regs[RAX]);
+    int released = unregister_fake_key(HANDLE_TO_IDX((uint32_t)(pair >> 32)));
+    released &= unregister_fake_key(HANDLE_TO_IDX((uint32_t)pair));
+    regs[RAX] = 0;
+    METRIC_INC(clear_key_emulated);
+    observe_current_syscall_emulated();
+    __atomic_fetch_add(&shared_area.p2_clear.emulated, 1, __ATOMIC_RELAXED);
+    return released ? 0 : FPKG_P2_FAIL_CLEAR_UNTRACKED;
+}
+
+/*
+ * State at sceSblPfsClearKey's sx_xlock return (14.22 0x80490088): the thread
+ * owns SblPfs:sx, r14 = a1 = pfs+0x474 (XTS handle), r15 = a2 = pfs+0x478
+ * (CMAC handle), both zero-extended (0x80dbeb30 tail-calls ClearKey), ebx = 0,
+ * [rbp-0xb8] == -1 and rsp == rbp-0xc0.  The DR-era resume (14.22 0x804902eb)
+ * reloads r12, skips the handle free, unlocks SblPfs:sx, checks the canary and
+ * returns ebx, so nothing between the lock and the resume needs undoing.
+ */
 static uint64_t fpkg_p2_emulate_clear_key(uint64_t* regs,
                                           struct kstuff_fpkg_scope* scope,
                                           uint64_t td)
@@ -2892,10 +2926,11 @@ static uint64_t fpkg_p2_emulate_clear_key(uint64_t* regs,
         legacy_fake = get_fake_key(fake_xts, probe_key)
                    && get_fake_key(fake_cmac, probe_key);
     }
-    // Only the synthetic pair and our legacy fake-key pair miss the kernel key tree; real pairs stay stock.
+    // Only the synthetic pair misses the kernel key tree; any real pair is ClearKey's to handle.
     if(!synthetic && !legacy_fake)
     {
         __atomic_fetch_add(&shared_area.p2_clear.stock, 1, __ATOMIC_RELAXED);
+        KLOGK(KLOGK_ROUTINE, "P2 clear stock td=%lx", td);
         return 0;
     }
     uint64_t handle;
@@ -2903,47 +2938,29 @@ static uint64_t fpkg_p2_emulate_clear_key(uint64_t* regs,
     || kpeek64_checked(regs[RBP] + FPKG_P2_CLEAR_HANDLE, &handle)
     || handle != UINT64_MAX)
         return FPKG_P2_FAIL_CLEAR_FRAME;
+    if(legacy_fake)
+        return fpkg_p2_hook_clear_return(regs, scope);
     uint64_t failure = 0;
-    if(synthetic)
-    {
-        // FD/FC are never in the tree, so -2 would fail the unmount forever even after the count was lost (e.g. kstuff reloaded).
-        if(release_fpkg_plaintext_key_pair(NULL, NULL))
-            forget_current_fpkg_plaintext_key_pair();
-        else
-            failure = FPKG_P2_FAIL_CLEAR_UNTRACKED;
-    }
+    // FD/FC are never in the tree, so -2 would fail the unmount forever even after the count was lost (e.g. kstuff reloaded).
+    if(release_fpkg_plaintext_key_pair(NULL, NULL))
+        forget_current_fpkg_plaintext_key_pair();
     else
-    {
-        if(!claim_fake_key(fake_xts))
-            failure = FPKG_P2_FAIL_CLEAR_UNTRACKED;
-        else if(!claim_fake_key(fake_cmac))
-        {
-            restore_claimed_fake_key(fake_xts);
-            failure = FPKG_P2_FAIL_CLEAR_UNTRACKED;
-        }
-        else
-        {
-            release_claimed_fake_key(fake_xts);
-            release_claimed_fake_key(fake_cmac);
-        }
-    }
+        failure = FPKG_P2_FAIL_CLEAR_UNTRACKED;
     regs[abi->clear_result_reg] = 0;
     regs[RIP] = (uint64_t)fpkg_pfs_clear_key_missing + abi->clear_resume_delta;
     METRIC_INC(clear_key_emulated);
     observe_current_syscall_emulated();
     __atomic_fetch_add(&shared_area.p2_clear.emulated, 1, __ATOMIC_RELAXED);
-    // ClearKey was this syscall's only SblPfs:sx target, so the poison stops here instead of at syscall exit.
+    KLOGK(KLOGK_ROUTINE, "P2 clear emulated td=%lx fail=0x%lx", td, failure);
+    // The synthetic pair was this syscall's only SblPfs:sx target, so the poison stops here instead of at syscall exit.
     fpkg_p2_disarm_scope(scope, FPKG_P2_LOCK_SBL);
-    if(synthetic)
-    {
-        uint64_t cleanup = fpkg_p2_plant_cleanup(regs, td);
-        if(cleanup)
-            fpkg_p2_cleanup_fail(cleanup);
-    }
+    uint64_t cleanup = fpkg_p2_plant_cleanup(regs, td);
+    if(cleanup)
+        fpkg_p2_cleanup_fail(cleanup);
     return failure;
 }
 
-/* Maps a planted tag to its real return address, so a return is resumed correctly even if the bookkeeping is gone. */
+/* Maps a planted tag to its real return address.  Lock-return tags resume correctly even if the bookkeeping is gone; ClearKey's callers vary, so its return comes from the scope. */
 static uint64_t fpkg_p2_tag_return(uint64_t tag)
 {
     if(tag == KSTUFF_FPKG_P2_TAG)
@@ -2952,6 +2969,12 @@ static uint64_t fpkg_p2_tag_return(uint64_t tag)
         return fpkg_p2_super_lock_return();
     if(tag == KSTUFF_FPKG_P2_CLEAR_TAG)
         return fpkg_p2_clear_lock_return();
+    if(tag == KSTUFF_FPKG_P2_CLEAR_RET_TAG)
+    {
+        struct kstuff_fpkg_scope* scope = fpkg_p2_current_scope();
+        return scope ? __atomic_load_n(&scope->p2_clear_return,
+                                       __ATOMIC_ACQUIRE) : 0;
+    }
     if(tag == (KSTUFF_FPKG_P2_IDX_TAG | FPKG_P2_IDX_XTS))
         return fpkg_p2_idx_return(0);
     if(tag == (KSTUFF_FPKG_P2_IDX_TAG | FPKG_P2_IDX_CMAC))
@@ -2999,12 +3022,18 @@ int try_handle_fpkg_p2_return(uint64_t* regs)
         else
             __atomic_fetch_add(&shared_area.gp_probe.p2_emulated, 1,
                                __ATOMIC_RELAXED);
+        KLOGK(failure ? KLOGK_URGENT : KLOGK_ROUTINE,
+              "P2 superblock %s td=%lx fail=0x%lx",
+              failure ? "failed" : "emulated", td, failure);
         return 1;
     }
-    if(tag == KSTUFF_FPKG_P2_CLEAR_TAG)
+    if(tag == KSTUFF_FPKG_P2_CLEAR_TAG || tag == KSTUFF_FPKG_P2_CLEAR_RET_TAG)
     {
-        uint64_t failure = owned ? fpkg_p2_emulate_clear_key(regs, scope, td)
-                                 : FPKG_P2_FAIL_CLEAR_SCOPE;
+        uint64_t failure = FPKG_P2_FAIL_CLEAR_SCOPE;
+        if(owned)
+            failure = tag == KSTUFF_FPKG_P2_CLEAR_TAG
+                    ? fpkg_p2_emulate_clear_key(regs, scope, td)
+                    : fpkg_p2_finish_clear_key(regs, scope);
         if(failure)
         {
             __atomic_store_n(&shared_area.gp_probe.p2_last_failure, failure,

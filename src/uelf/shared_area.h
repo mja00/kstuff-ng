@@ -176,6 +176,8 @@ struct kstuff_gp_probe
 #define KSTUFF_FPKG_P2_CLEAR_TAG (KSTUFF_FPKG_P2_TAG | 1)
 /* Planted over verifySuperBlock's sx_xlock return slot for GAME_MOUNT. */
 #define KSTUFF_FPKG_P2_SUPER_TAG (KSTUFF_FPKG_P2_TAG | 2)
+/* Planted over sceSblPfsClearKey's own return slot for a fake-key pair; the real return is in kstuff_fpkg_scope.p2_clear_return. */
+#define KSTUFF_FPKG_P2_CLEAR_RET_TAG (KSTUFF_FPKG_P2_TAG | 3)
 /* Planted in the free "kms" index-allocator sx while an FPKG nmount is in flight. */
 #define KSTUFF_IDX_LOCK_POISON 0xdeb4c0ffee000000ull
 /* get_xts_index/get_cmac_index return-slot tag; the low nibble names the getter so the real return survives lost bookkeeping. */
@@ -355,6 +357,9 @@ struct kstuff_fpkg_scope
     uint64_t p2_slot;
     /* Locks this thread's current FPKG syscall armed (FPKG_P2_LOCK_*), so every disarm path drops each count at most once. */
     uint64_t p2_armed;
+    /* Real return address behind KSTUFF_FPKG_P2_CLEAR_RET_TAG and the fake pair (XTS << 32 | CMAC) to release there. */
+    uint64_t p2_clear_return;
+    uint64_t p2_clear_pair;
 #endif
 };
 
@@ -815,7 +820,7 @@ _Static_assert(sizeof(struct kstuff_ioctl_com_table) == 3088, "unexpected ioctl 
 _Static_assert(sizeof(struct kstuff_msg_log) == 504, "unexpected message log size");
 _Static_assert(sizeof(struct kstuff_snapshot) == 6192, "unexpected snapshot size");
 #if KSTUFF_KELF_NO_TF
-#define KSTUFF_GP_PROBE_SIZE (sizeof(struct kstuff_gp_probe) + KSTUFF_FPKG_P2 * SHARED_FPKG_SCOPE_SLOTS * 2 * sizeof(uint64_t))
+#define KSTUFF_GP_PROBE_SIZE (sizeof(struct kstuff_gp_probe) + KSTUFF_FPKG_P2 * SHARED_FPKG_SCOPE_SLOTS * 4 * sizeof(uint64_t))
 #else
 #define KSTUFF_GP_PROBE_SIZE 0
 #endif
