@@ -43,6 +43,10 @@ static struct shellcore_patch shellcore_patches_1400_retail[] = {
     {0x7D3388, "\xeb", 1}, // PS4 PKG Installer Patch 4
     {0x7D70F2, "\xeb", 1}, // PS5 PKG Installer Patch 4
     {0x7DB700, "\x48\x31\xc0\xc3", 4}, // PKG Installer
+
+    // Dumped FPKGs can carry trophy data that fails to install, which otherwise aborts the launch with 0x80a4000c.
+    {0x7F9F2C, "\x31\xc0\x90\x90\x90\x90", 6}, // js 0x7FACA0; trophyCheck failure, first call site
+    {0x820F5B, "\x90\x90", 2}, // js 0x820F64; trophyCheck failure, second call site
 };
 
 static struct shellcore_patch shellcore_patches_1400_testkit[] = {
