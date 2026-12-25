@@ -85,7 +85,7 @@ static unsigned long vmspace_pmap(unsigned long vmspace_kaddr) {
     switch (kernel_get_fw_version() >> 16) {
         case 0x100 ... 0x102: return vmspace_kaddr + 0x2C0;
         case 0x105 ... 0x550: return vmspace_kaddr + 0x2E0;
-        case 0x600 ... 0x1423: return vmspace_kaddr + 0x2E8;
+        case 0x600 ... 0x1440: return vmspace_kaddr + 0x2E8;
         default: return 0; // unsupported fw version
     }
 }
