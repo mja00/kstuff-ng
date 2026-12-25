@@ -10,5 +10,6 @@ static const uint32_t fpkg_fixed_layout_firmwares[] = {
     0x13600000U,
 #if FPKG_ENABLE_FW_14_PLUS
     0x14000000U, 0x14100000U, 0x14200000U, 0x14220000U, 0x14230000U,
+    0x14400000U,
 #endif
 };

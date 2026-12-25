@@ -102,6 +102,8 @@ extern uint64_t kdata_base;
 #include "offsets/14_20.h"
 #include "offsets/14_22.h"
 #include "offsets/14_23.h"
+#include "offsets/14_40.h"
+#include "offsets/14_42.h"
 
 #undef UNSUPPORTED_CR0_CHAIN_OFFSETS
 
@@ -186,6 +188,8 @@ int set_offsets(void)
 	case 0x1420: set_offsets_1420(); break;
 	case 0x1422: set_offsets_1422(); break;
 	case 0x1423: set_offsets_1423(); break;
+	case 0x1440: set_offsets_1440(); break;
+	case 0x1442: set_offsets_1442(); break;
 
 #endif
     default: return -1;

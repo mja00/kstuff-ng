@@ -52,3 +52,11 @@
 #if FPKG_ENABLE_FW_14_PLUS
     FPKG_MSGBUF_ENTRY(0x14230000U, FPKG_TARGET_RETAIL, 0x88011904ULL, 0x123608ULL, 0x11f258ULL, 0x111698ULL, 0x11180cULL, 0x110ec4ULL, 0x10f740ULL)
 #endif
+#if FPKG_ENABLE_FW_14_PLUS
+    /* 14.40: live A53 dump (a53_1440.elf) confirms the MP4 EL3-loader is
+     * byte-identical in layout to 14.23 — handler 0x111698, msgbuf 0x11180c,
+     * read-memory 0x110ec4, response 0x10f740, dispatch entry 0x11f258 (its
+     * handler qword reads 0x111698), worker staging 0x123608. Same alias-L2
+     * bootstrap as 14.23. */
+    FPKG_MSGBUF_ENTRY(0x14400000U, FPKG_TARGET_RETAIL, 0x88011904ULL, 0x123608ULL, 0x11f258ULL, 0x111698ULL, 0x11180cULL, 0x110ec4ULL, 0x10f740ULL)
+#endif

@@ -763,7 +763,7 @@ static int fself_p3_layout_ok(void)
 {
     const uint64_t base = (uint64_t)sceSblAuthMgrSmIsLoadable2;
     // The five mailbox returns kstuff already knows must sit at the 14.22 deltas, or no site address is trusted.
-    return FWVER >= 0x1400 && FWVER <= 0x1423
+    return FWVER >= 0x1400 && FWVER <= 0x1440
         && (uint64_t)sceSblServiceMailbox_lr_sceSblAuthMgrSmFinalize == base - 0x78
         && (uint64_t)sceSblServiceMailbox_lr_verifyHeader == base + 0x31c
         && (uint64_t)sceSblServiceMailbox_lr_loadSelfSegment == base + 0x697

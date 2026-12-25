@@ -3081,6 +3081,53 @@ static const struct fpkg_profile fpkg_profiles[] = {
         .dispatch_va = 0x04e5baf0ULL,
         .dispatch_stock = 0x97ffefedU,
     },
+    {
+        /* 14.40: live A53 dump (a53_1440.elf) verified — io/dev geometry,
+         * all 10 call sites + call_stock, aes/sha/precheck/dispatch stock
+         * words are byte-identical to 14.23 in the real 14.40 MP4 image. */
+        .firmware = 0x14400000U, .name = "14.40",
+        .abi = FPKG_ABI_1360, .merged_text = 0,
+        .cave_in_dev = 0,
+        .io_mapped_base = 0x04e28000ULL,
+        .io_file_size = 0x00035d08ULL, .io_mapped_size = 0x00036000ULL,
+        .io_sram_base = 0x00028000ULL,
+        .dev_mapped_base = 0x06419000ULL,
+        .dev_file_size = 0x00046fa8ULL, .dev_mapped_size = 0x00047000ULL,
+        .runtime_cave_va = 0x04e5df00ULL,
+        .plaintext_cave_va = 0x04e5df50ULL,
+        .helper_va = 0x04e5b960ULL,
+        .precheck_normal_va = 0x04e5b9ccULL,
+        .precheck_special_va = 0x04e5ba00ULL,
+        .common_error_va = 0x04e5bb1cULL,
+        .dispatch_native_va = 0x04e57aa4ULL,
+        .aes_descriptor_va = 0x04e2b124ULL,
+        .plaintext_descriptor_va = 0x04e2b2f0ULL,
+        .plaintext_direct_va = 0x04e5c7e4ULL,
+        .plaintext_idma_va = 0x04e58530ULL,
+        .sha_wait_idma_aes_va = 0x04e589ccULL,
+        .sha_authenticate_va = 0x04e58ac8ULL,
+        .submit_idma_va = 0x04e565f4ULL,
+        .common_return_va = 0x04e5bc30ULL,
+        .call_va = {
+            0x04e4a11cULL, 0x04e4b85cULL, 0x0641cd40ULL,
+            0x0641de78ULL, 0x0641e10cULL, 0x0641e374ULL,
+            0x0641f938ULL, 0x0642ad50ULL, 0x0642cd80ULL,
+            0x0642f3b8ULL,
+        },
+        .call_stock = {
+            0x94004611U, 0x94004041U, 0x97a8fb08U, 0x97a8f6baU,
+            0x97a8f615U, 0x97a8f57bU, 0x97a8f00aU, 0x97a8c304U,
+            0x97a8baf8U, 0x97a8b16aU,
+        },
+        .aes_site_va = {0x04e57c10ULL, 0x04e57d48ULL},
+        .aes_site_stock = {0x97ff4d45U, 0x97ff4cf7U},
+        .sha_auth_site_va = 0x04e5bbfcULL,
+        .sha_auth_site_stock = 0x97fff3b3U,
+        .precheck_va = 0x04e5b9c8ULL,
+        .precheck_stock = 0x35000abcU,
+        .dispatch_va = 0x04e5baf0ULL,
+        .dispatch_stock = 0x97ffefedU,
+    },
 };
 
 static const struct fpkg_target_profile fpkg_target_profiles[] = {
@@ -3273,5 +3320,6 @@ static const struct fpkg_target_profile fpkg_target_profiles[] = {
     { 0x14200000U, FPKG_TARGET_RETAIL, 67U },
     { 0x14220000U, FPKG_TARGET_RETAIL, 68U },
     { 0x14230000U, FPKG_TARGET_RETAIL, 69U },
+    { 0x14400000U, FPKG_TARGET_RETAIL, 70U },
 };
 

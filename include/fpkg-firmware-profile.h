@@ -681,9 +681,21 @@ static const struct fpkg_firmware_profile fpkg_firmware_profiles[] = {
      FPKG_REG_R15, FPKG_REG_RBX, 0xaU,
      FPKG_VERIFY_SUCCESS_PACKED_STACK_150,
      UINT64_C(0xffffffff80210000), UINT64_C(0xffffffff80ef0000),
-     UINT64_C(0xffffffff83bda778), UINT64_C(0xffffffff804655a0),
+     UINT64_C(0xffffffff83bda778),      UINT64_C(0xffffffff804655a0),
      UINT64_C(0xffffffff804655a8), UINT64_C(0xffffffff80581280),
      UINT64_C(0xffffffff807ad6a0), 0x198U, 0x1a0U,
+     0x474U, 0x478U},
+    /* 14.40: kernel VAs re-derived from 1440_k.elf (kdata 0xffffffff80ef0000),
+     * cross-verified by two independent passes; shell_* from 14.40 SceShellCore
+     * (+0x90 vs 14.23); mailbox = sceSblServiceMailbox -0x742140. */
+    {0x1440U, 0x6a0a40U, 0x6a1432U, 0x6a1116U,
+     0x12bU, 0x15bU, FPKG_REG_R13, FPKG_REG_R14,
+     FPKG_REG_R15, FPKG_REG_RBX, 0xaU,
+     FPKG_VERIFY_SUCCESS_PACKED_STACK_150,
+     UINT64_C(0xffffffff80210000), UINT64_C(0xffffffff80ef0000),
+     UINT64_C(0xffffffff83bda878), UINT64_C(0xffffffff80467290),
+     UINT64_C(0xffffffff80467298), UINT64_C(0xffffffff80581680),
+     UINT64_C(0xffffffff807adec0), 0x198U, 0x1a0U,
      0x474U, 0x478U},
 };
 static const struct fpkg_firmware_profile* fpkg_firmware_profile_for(uint32_t firmware)

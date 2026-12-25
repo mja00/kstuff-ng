@@ -1551,7 +1551,8 @@ _Static_assert(MSGBUF_DMA_SOURCE_PA ==
 static int msgbuf_firmware_supported(uint32_t firmware) {
     return (firmware >= 0x11600000U && firmware <= 0x13600000U) ||
            firmware == 0x14000000U || firmware == 0x14100000U ||
-           firmware == 0x14200000U || firmware == 0x14220000U;
+           firmware == 0x14200000U || firmware == 0x14220000U ||
+           firmware == 0x14400000U;
 }
 
 static int direct_lane_layout_supported(void) {
