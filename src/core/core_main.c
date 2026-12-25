@@ -2445,7 +2445,7 @@ int core_main(void* ds, int a, int b, uintptr_t c, uintptr_t d)
         // assumption broke.  Appenders run concurrently, so a torn snapshot (bits 0x80-0x800) is retried a few times.
         uint64_t base = kdata_base;
         uint64_t name = 0, flags = 0, owner = 0, total = 0, recidx = 0, wrap = 0, meta = 0;
-        uint32_t fail = fwver >= 0x1400 && fwver <= 0x1440 ? 0 : 0x1;
+        uint32_t fail = fwver >= 0x1400 && fwver <= 0x1442 ? 0 : 0x1;
         for(int attempt = 0; !(fail & 0x1) && attempt < 8; attempt++)
         {
             name = kread8(base + KLOGK_PL_MTX);

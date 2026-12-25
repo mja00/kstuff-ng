@@ -162,7 +162,8 @@ static int alias_install_1423(const struct fpkg_msgbuf_address_profile *profile,
         (profile->firmware != 0x14200000U &&
          profile->firmware != 0x14220000U &&
          profile->firmware != 0x14230000U &&
-         profile->firmware != 0x14400000U)) {
+         profile->firmware != 0x14400000U &&
+         profile->firmware != 0x14420000U)) {
         klog_printf("kstuff-ng: fpkg: [!] alias-1423 invalid backend arguments\n");
         return FPKG_PATCH_FAILURE;
     }
@@ -422,7 +423,8 @@ static int msgbuf_install(void *context,
     if (profile->firmware == 0x14200000U ||
         profile->firmware == 0x14220000U ||
         profile->firmware == 0x14230000U ||
-        profile->firmware == 0x14400000U)
+        profile->firmware == 0x14400000U ||
+        profile->firmware == 0x14420000U)
         return alias_install_1423(profile, records, count);
     const size_t blob_size = (uintptr_t)fpkg_msgbuf_blob_common_end -
                             (uintptr_t)fpkg_msgbuf_blob_common_start;

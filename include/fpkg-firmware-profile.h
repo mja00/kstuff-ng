@@ -697,6 +697,18 @@ static const struct fpkg_firmware_profile fpkg_firmware_profiles[] = {
      UINT64_C(0xffffffff80467298), UINT64_C(0xffffffff80581680),
      UINT64_C(0xffffffff807adec0), 0x198U, 0x1a0U,
      0x474U, 0x478U},
+    /* 14.42: event_head and the phase3/phase4 callbacks read from the live event
+     * lists; shell_* checked in the 14.42 SceShellCore. The unused worker and
+     * mailbox are carried over from 14.40. */
+    {0x1442U, 0x6a0a40U, 0x6a1432U, 0x6a1116U,
+     0x12bU, 0x15bU, FPKG_REG_R13, FPKG_REG_R14,
+     FPKG_REG_R15, FPKG_REG_RBX, 0xaU,
+     FPKG_VERIFY_SUCCESS_PACKED_STACK_150,
+     UINT64_C(0xffffffff80210000), UINT64_C(0xffffffff80ef0000),
+     UINT64_C(0xffffffff83bda878), UINT64_C(0xffffffff80467460),
+     UINT64_C(0xffffffff80467468), UINT64_C(0xffffffff80581680),
+     UINT64_C(0xffffffff807adec0), 0x198U, 0x1a0U,
+     0x474U, 0x478U},
 };
 static const struct fpkg_firmware_profile* fpkg_firmware_profile_for(uint32_t firmware)
 {
