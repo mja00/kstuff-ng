@@ -103,6 +103,7 @@ struct power_monitor_state {
     int early_resume_failed;
     enum fpkg_patch_reuse patch_reuse;
     int security_flag_restore_pending;
+    int no_retained_mounts;
     unsigned deferred_resume_polls;
 };
 
@@ -807,6 +808,124 @@ static int fpkg_manager_suspend(void)
     return result;
 }
 
+enum {
+    KERNEL_LIST_LIMIT = 512U,
+    PROC_THREADS = 0x10U,
+    PROC_PID = 0xbcU,
+    THREAD_NEXT = 0x10U,
+    THREAD_WCHAN = 0xf8U,
+    THREAD_WMESG = 0x100U,
+    THREAD_NVCSW = 0x220U,
+    THREAD_RUNTIME = 0x238U,
+    THREAD_NAME = 0x294U,
+    SETTLE_THREADS_MAX = 32U,
+    SETTLE_IDLE_POLLS = 15U,
+    SETTLE_IDLE_POLLS_AFTER_ACTIVE = 20U,
+    SETTLE_BLIND_POLLS = 100U,
+    /* The ShellCore gate gives up after 60 s and the install can take over 20 s of it. */
+    SETTLE_MAX_POLLS = 250U,
+};
+
+struct settle_thread {
+    uint64_t td;
+    int swap_io;
+    uint64_t wchan, wmesg, nvcsw, runtime;
+};
+
+/* Returns 1 if the thread ran since the last sample, or is not parked. */
+static int settle_thread_active(struct settle_thread *thread)
+{
+    struct settle_thread now = *thread;
+    if(read_early_u64(now.td + THREAD_WCHAN, &now.wchan) ||
+       read_early_u64(now.td + THREAD_WMESG, &now.wmesg) ||
+       read_early_u64(now.td + THREAD_NVCSW, &now.nvcsw) ||
+       read_early_u64(now.td + THREAD_RUNTIME, &now.runtime))
+        return 0;
+    int active = !now.wchan || now.wchan != thread->wchan ||
+                 now.wmesg != thread->wmesg || now.nvcsw != thread->nvcsw ||
+                 now.runtime != thread->runtime;
+    *thread = now;
+    if(!active && now.swap_io)
+    {
+        /* Any other wait message means a swap transfer is still in flight. */
+        char message[7] = {0};
+        active = read_early_kernel(now.wmesg, message, sizeof(message)) ||
+                 memcmp(message, "SWPIO0", sizeof(message)) != 0;
+    }
+    return active;
+}
+
+static unsigned collect_settle_threads(struct settle_thread *threads)
+{
+    uint64_t proc = 0, td = 0;
+    if(!KERNEL_ADDRESS_ALLPROC ||
+       read_early_u64((uint64_t)KERNEL_ADDRESS_ALLPROC, &proc))
+        return 0;
+    for(unsigned i = 0;; ++i)
+    {
+        uint32_t pid = 0;
+        if(i == KERNEL_LIST_LIMIT || (proc >> 48) != 0xffff ||
+           read_early_kernel(proc + PROC_PID, &pid, sizeof(pid)))
+            return 0;
+        if(!pid)
+            break;
+        if(read_early_u64(proc, &proc))
+            return 0;
+    }
+    if(read_early_u64(proc + PROC_THREADS, &td))
+        return 0;
+    unsigned count = 0;
+    for(unsigned i = 0; i < KERNEL_LIST_LIMIT && count < SETTLE_THREADS_MAX &&
+                        (td >> 48) == 0xffff; ++i)
+    {
+        char name[20] = {0};
+        if(read_early_kernel(td + THREAD_NAME, name, sizeof(name) - 1))
+            break;
+        int swap_io = strcmp(name, "SceAppswapIo") == 0;
+        if(swap_io || strncmp(name, "SceAppswapComp", 14) == 0 ||
+           strncmp(name, "SceTaskQ: a53mm", 15) == 0)
+            threads[count++] = (struct settle_thread){.td = td, .swap_io = swap_io};
+        if(read_early_u64(td + THREAD_NEXT, &td))
+            break;
+    }
+    return count;
+}
+
+/* Waking with swapped-out apps restores their A53 contexts. If our install's coredump IPC overlaps that, a53mm times out and panics, so let those kernel threads go idle first.
+ * Returns 1 if the console left an awake state while waiting. */
+static int wait_for_app_swap_idle(kernel_event_flag_t event_flag)
+{
+    struct settle_thread threads[SETTLE_THREADS_MAX];
+    kstuff_krw_lock();
+    unsigned count = collect_settle_threads(threads);
+    kstuff_krw_unlock();
+    unsigned target = count ? SETTLE_IDLE_POLLS : SETTLE_BLIND_POLLS;
+    unsigned quiet = 0, polls = 0;
+    while(quiet < target && polls < SETTLE_MAX_POLLS)
+    {
+        uint64_t pattern = 0;
+        if(sceKernelPollEventFlag(event_flag, EVENT_FLAG_ALL_BITS,
+                                  EVENT_FLAG_WAITMODE_OR, &pattern) < 0 ||
+           !system_state_allows_fpkg(system_state(pattern)))
+            return 1;
+        int active = 0;
+        kstuff_krw_lock();
+        for(unsigned i = 0; i < count; ++i)
+            active |= settle_thread_active(&threads[i]);
+        kstuff_krw_unlock();
+        /* The first sample only sets the baseline. */
+        if(active && polls)
+            target = SETTLE_IDLE_POLLS_AFTER_ACTIVE;
+        quiet = active ? 0 : quiet + 1;
+        ++polls;
+        usleep(POWER_POLL_INTERVAL_US);
+    }
+    klog_printf("kstuff-ng: fpkg-resume: app swap %s after %u ms threads=%u\n",
+                quiet >= target ? "settled" : "still busy; continuing",
+                polls * (POWER_POLL_INTERVAL_US / 1000U), count);
+    return 0;
+}
+
 static int fpkg_manager_resume(struct power_monitor_state *monitor)
 {
     int reuse = monitor->patch_reuse == FPKG_PATCH_REUSE_REJECTED &&
@@ -815,6 +934,10 @@ static int fpkg_manager_resume(struct power_monitor_state *monitor)
     klog_printf("kstuff-ng: fpkg-resume: %s\n",
                 reuse ? "preparation rejected; reusing verified FPKG patch"
                       : "manager: validation begin");
+    if(!reuse && monitor->resume_requested == FPKG_RESUME_REQUEST &&
+       (kernel_get_fw_version() >> 16) >= 0x1400U &&
+       wait_for_app_swap_idle(monitor->event_flag))
+        return 1;
     int result = restore_fpkg_ready(monitor->event_flag, reuse);
     if(!result)
         monitor->patch_reuse = FPKG_PATCH_REUSE_VERIFIED;
@@ -1058,18 +1181,16 @@ static void poll_power_gate_request(struct power_monitor_state *monitor,
         complete_resume_gate_request(monitor, 0);
         return;
     }
+    monitor->no_retained_mounts = !count && request == FPKG_RESUME_REQUEST;
     if(!count)
     {
         /* The mount owns the callback entries. Once its key-pair lifetime
          * ends, saved entry addresses may already have been freed. */
         clear_resume_shadow_state(monitor);
-        if(request == FPKG_SUSPEND_CANCEL)
-        {
-            monitor->validation_required = 1;
-            return;
-        }
-        klog_printf("kstuff-ng: fpkg-resume: no retained FPKG mounts\n");
-        complete_resume_gate_request(monitor, 1);
+        /* The patch is reinstalled on every wake. Resuming apps before that is done could collide with the A53 install. */
+        monitor->validation_required = 1;
+        if(request == FPKG_RESUME_REQUEST)
+            klog_printf("kstuff-ng: fpkg-resume: no retained FPKG mounts; holding app resume\n");
         return;
     }
     if(monitor->resume_mount_count && count != monitor->resume_mount_count)
@@ -1192,7 +1313,8 @@ static void *power_monitor_main(void *arg)
                      * sleep/resume cycle. */
                     monitor->validation_required = 0;
                     monitor->gate_closed = 1;
-                    complete_resume_gate_request(monitor, 0);
+                    /* Without an FPKG mount, other apps can still resume safely. */
+                    complete_resume_gate_request(monitor, monitor->no_retained_mounts);
                 }
             }
         }
