@@ -28,6 +28,8 @@ struct fpkg_firmware_profile {
     uint64_t phase3_callback, phase4_callback, worker, mailbox;
     uint32_t worker_offset, pending_offset;
     uint16_t pfs_xts_offset, pfs_cmac_offset;
+    /* Absolute, like worker. Zero where it has not been checked in a kernel. */
+    uint64_t cleanup_resume;
 };
 static const struct fpkg_firmware_profile fpkg_firmware_profiles[] = {
     {0x100U, 0x354c80U, 0x355419U, 0x355187U,
@@ -675,7 +677,7 @@ static const struct fpkg_firmware_profile fpkg_firmware_profiles[] = {
      UINT64_C(0xffffffff83bda778), UINT64_C(0xffffffff804655f0),
      UINT64_C(0xffffffff804655f8), UINT64_C(0xffffffff80581230),
      UINT64_C(0xffffffff807ad6a0), 0x198U, 0x1a0U,
-     0x474U, 0x478U},
+     0x474U, 0x478U, UINT64_C(0xffffffff805816a0)},
     {0x1423U, 0x6a09b0U, 0x6a13a2U, 0x6a1086U,
      0x12bU, 0x15bU, FPKG_REG_R13, FPKG_REG_R14,
      FPKG_REG_R15, FPKG_REG_RBX, 0xaU,
@@ -696,10 +698,10 @@ static const struct fpkg_firmware_profile fpkg_firmware_profiles[] = {
      UINT64_C(0xffffffff83bda878), UINT64_C(0xffffffff80467290),
      UINT64_C(0xffffffff80467298), UINT64_C(0xffffffff80581680),
      UINT64_C(0xffffffff807adec0), 0x198U, 0x1a0U,
-     0x474U, 0x478U},
+     0x474U, 0x478U, UINT64_C(0xffffffff80581af0)},
     /* 14.42: event_head and the phase3/phase4 callbacks read from the live event
-     * lists; shell_* checked in the 14.42 SceShellCore. The unused worker and
-     * mailbox are carried over from 14.40. */
+     * lists; shell_* checked in the 14.42 SceShellCore. worker and
+     * cleanup_resume match 14.40 and were checked in the 14.42 kernel. */
     {0x1442U, 0x6a0a40U, 0x6a1432U, 0x6a1116U,
      0x12bU, 0x15bU, FPKG_REG_R13, FPKG_REG_R14,
      FPKG_REG_R15, FPKG_REG_RBX, 0xaU,
@@ -708,7 +710,7 @@ static const struct fpkg_firmware_profile fpkg_firmware_profiles[] = {
      UINT64_C(0xffffffff83bda878), UINT64_C(0xffffffff80467460),
      UINT64_C(0xffffffff80467468), UINT64_C(0xffffffff80581680),
      UINT64_C(0xffffffff807adec0), 0x198U, 0x1a0U,
-     0x474U, 0x478U},
+     0x474U, 0x478U, UINT64_C(0xffffffff80581af0)},
 };
 static const struct fpkg_firmware_profile* fpkg_firmware_profile_for(uint32_t firmware)
 {
