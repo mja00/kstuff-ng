@@ -881,7 +881,8 @@ static void fself_p3_watchdog(uint64_t real)
     const uint64_t limit = KSTUFF_FSELF_P3_STUCK_MS * per_ms;
     const int held = (real & ~0xfull) == KSTUFF_FSELF_P3_HELD;
     const uint64_t since = held ? __atomic_load_n(&p3->holder_tsc, __ATOMIC_ACQUIRE) : 0;
-    if(since && now - since > limit)
+    /* Another CPU can stamp holder_tsc after now was read, so now - since would wrap. */
+    if(since && now > since && now - since > limit)
     {
         const uint64_t age = (now - since) / per_ms;
         __atomic_store_n(&p3->stuck_age_ms, age, __ATOMIC_RELAXED);
@@ -921,6 +922,9 @@ static void fself_p3_watchdog(uint64_t real)
                                     __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST);
         return;
     }
+    /* strand_since has the same race. */
+    if(now <= first)
+        return;
     uint64_t reported = __atomic_load_n(&p3->strand_reported, __ATOMIC_RELAXED);
     if(now - first > limit && reported != first
     && __atomic_compare_exchange_n(&p3->strand_reported, &reported, first, 0,
