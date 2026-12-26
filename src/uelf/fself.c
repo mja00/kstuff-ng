@@ -1283,6 +1283,8 @@ static int fself_p3_emulate_block(uint64_t ctx, uint64_t request)
     if(size != out_size || !size || size > SELF_BLOCK_SIZE
     || !uelf_dmem_range_valid(r[1], size) || !uelf_dmem_range_valid(r[2], size))
     {
+        KLOGK(KLOGK_URGENT, "P3 block refused id=%u out=%x staged=%x dst=%lx src=%lx",
+              (uint32_t)(r[7] >> 32), out_size, size, r[1], r[2]);
         fself_p3_fail(FSELF_P3_FAIL_BLOCK);
         return FSELF_P3_DENIED;
     }

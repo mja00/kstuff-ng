@@ -1211,6 +1211,23 @@ static inline uint64_t rdtsc(void)
 }
 */
 
+#if KSTUFF_KLOGK
+static void klogk_crypto_fail(const char* why, const uint64_t msg_data[CRYPTO_MESSAGE_DATA_QWORDS])
+{
+    KLOGK(KLOGK_URGENT, "crypto %s op=%lx handle=%x src=%lx dst=%lx len=%lx pos=%lx keys=%lx",
+          why, msg_data[0], (uint32_t)msg_data[is_xts_message(msg_data) ? 5 : 20],
+          msg_data[2], msg_data[3], msg_data[1], msg_data[4],
+          __atomic_load_n(&shared_area.ready_mask, __ATOMIC_RELAXED));
+}
+
+/* The handle is one of ours but its key is gone: the secure module never issued it and will reject it. */
+static int is_dead_fake_key_message(const uint64_t msg_data[CRYPTO_MESSAGE_DATA_QWORDS])
+{
+    return (is_xts_message(msg_data) && HANDLE_TO_IDX(msg_data[5]) >= 0)
+        || (is_hmac_message(msg_data) && HANDLE_TO_IDX(msg_data[20]) >= 0);
+}
+#endif
+
 static int handle_crypto_request(uint64_t* regs)
 {
     METRIC_TIME_START(start_cycles);
@@ -1237,12 +1254,17 @@ static int handle_crypto_request(uint64_t* regs)
         uint64_t next_msg;
         if(read_crypto_message(msg, msg_data, &next_msg, &mapping))
         {
+            KLOGK(KLOGK_URGENT, "crypto unreadable message=%lx", msg);
             total_status = -1;
             break;
         }
 
         uint8_t key[32];
         struct crypto_message_info msg_info = inspect_crypto_message(msg_data, key);
+#if KSTUFF_KLOGK
+        if(msg_info.kind == CRYPTO_MESSAGE_OTHER && is_dead_fake_key_message(msg_data))
+            klogk_crypto_fail("rejected fake handle", msg_data);
+#endif
         METRIC_INC(crypto_messages_total);
         if(msg_info.kind == CRYPTO_MESSAGE_XTS)
             METRIC_INC(crypto_messages_xts);
@@ -1255,6 +1277,7 @@ static int handle_crypto_request(uint64_t* regs)
             if(uelf_fpu_enter())
             {
                 METRIC_INC(fpkg_request_fpu_enter_fail);
+                KLOGK(KLOGK_URGENT, "crypto fpu enter failed message=%lx", msg);
                 break;
             }
             fpu_entered = 1;
@@ -1279,7 +1302,12 @@ static int handle_crypto_request(uint64_t* regs)
             emulated += result.emulated_messages;
             METRIC_ADD(crypto_emulated_messages, result.emulated_messages);
             if (status)
+            {
                 total_status = status;
+#if KSTUFF_KLOGK
+                klogk_crypto_fail(msg_info.kind == CRYPTO_MESSAGE_XTS ? "xts failed" : "hmac failed", msg_data);
+#endif
+            }
         }
         msg = result.next_msg;
     }
@@ -1291,10 +1319,14 @@ static int handle_crypto_request(uint64_t* regs)
             // not all requests successfully emulated
             // we can't run only part of the request, so just report failure
             total_status = -1;
+            KLOGK(KLOGK_URGENT, "crypto mixed fake and native emu=%d msgs=%d", emulated, total);
         }
 
         if(!crypto_request_emulated(regs, (FWVER >= 0x800) ? regs[RBX] : regs[R14], total_status))
+        {
+            KLOGK(KLOGK_URGENT, "crypto resume push failed message=%lx", start);
             goto exit;
+        }
         METRIC_INC(crypto_requests_emulated);
         if(total_status)
             METRIC_INC(crypto_requests_failed);
