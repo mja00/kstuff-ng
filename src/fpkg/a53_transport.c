@@ -16,6 +16,7 @@
 #include <sys/event.h>
 #include <sys/ioctl.h>
 #include <time.h>
+#include "diag.h"
 #include <unistd.h>
 
 #include <ps5/kernel.h>
@@ -475,12 +476,14 @@ static int initialize_mailbox(void) {
             break;
     }
 
+    load_stamp("a53 mailbox probe ready");
     uint32_t finish[2] = {8, 0};
     if (ioctl(fd, IOCTL_FINISH, finish) < 0) {
         klog_perror("kstuff-ng: fpkg: [!] ioctl FINISH");
         goto out;
     }
     started = 0;
+    load_stamp("a53 mailbox probe finished");
 
     if (!state_slot || !flags_slot) {
         klog_printf("kstuff-ng: fpkg: [!] coredump mailbox state/flags were not found\n");
@@ -1575,6 +1578,64 @@ static int direct_lane_layout_supported(void) {
     return 0;
 }
 
+/* The kernel's coredump task lives in the MP4 softc. With state bit 0x10 clear it sleeps 1 s before notifying us; with it set it returns at once. */
+enum {
+    MP4_STATE_OFF = 0x4ec,
+    MP4_TASK_PENDING_OFF = 0x6e8,
+    MP4_TASK_CONTEXT_OFF = 0x6f8,
+};
+
+static int coredump_task_layout_known(void) {
+    uint64_t context = 0;
+    return g_state_addr == g_mp4sc + MP4_STATE_OFF &&
+           kread64_checked(g_mp4sc + MP4_TASK_CONTEXT_OFF, &context) == 0 &&
+           context == g_mp4sc;
+}
+
+/* FINISH zeroes the state, and a task still queued then would start a new coredump, so require the queue to stay empty first. */
+static int wait_coredump_task_idle(void) {
+    enum { IDLE_MS = 100, MAX_MS = 2000 };
+    for (int idle = 0, total = 0; total < MAX_MS; ++total) {
+        uint32_t pending = 0;
+        if (kread32_checked(g_mp4sc + MP4_TASK_PENDING_OFF, &pending) != 0)
+            return -1;
+        idle = (pending & 0xffffU) ? 0 : idle + 1;
+        if (idle == IDLE_MS)
+            return 0;
+        usleep(1000);
+    }
+    return -1;
+}
+
+struct polled_reply {
+    uint32_t offset;       /* Reply header position in the DMA buffer. */
+    uint64_t worker_nonce; /* Nonzero for GET_BACKTRACE worker requests. */
+};
+
+static int read_worker_deci_result(uint64_t buffer, uint32_t request_size,
+                                   uint64_t nonce,
+                                   struct fpkg_bootstrap_worker_result *out);
+
+static int wait_polled_reply(uint64_t buffer, const struct polled_reply *reply) {
+    enum { MAX_MS = 15000 };
+    for (int elapsed = 0; elapsed < MAX_MS; ++elapsed) {
+        uint32_t magic = 0;
+        if (kread32_checked(buffer + reply->offset, &magic) != 0)
+            return -1;
+        if (magic == DECI5S_MAGIC) {
+            /* The worker builds its header before patching; only a decodable result proves it finished. */
+            struct fpkg_bootstrap_worker_result result;
+            if (!reply->worker_nonce ||
+                read_worker_deci_result(buffer, reply->offset,
+                                        reply->worker_nonce, &result) >= 0)
+                return 0;
+        }
+        usleep(1000);
+    }
+    return -1;
+}
+
+/* polled: poll the DMA buffer for this reply, or NULL to wait for the kernel's event. */
 static int send_sdbgp_packet_ex(void *request, uint32_t request_size,
                                  const void *source, uint32_t source_size,
                                  int core1, int far_write, uint64_t *buffer_out,
@@ -1582,7 +1643,8 @@ static int send_sdbgp_packet_ex(void *request, uint32_t request_size,
                                  uint32_t write_count, int worker_invoke,
                                  uint32_t source_offset_override,
                                  int allow_response_timeout,
-                                  int clear_response) {
+                                  int clear_response,
+                                  const struct polled_reply *polled) {
     uint64_t started = sceKernelReadTsc();
     uint64_t transaction = ++g_transactions;
     uint64_t original_auth = swap_auth(SYSCORE_AUTH_ID);
@@ -1645,8 +1707,12 @@ static int send_sdbgp_packet_ex(void *request, uint32_t request_size,
     failure_stage = "open transport";
     if (open_transport_pair(&fd, &kq) != 0)
         goto out;
+    if (polled && !coredump_task_layout_known()) {
+        klog_printf("kstuff-ng: fpkg: coredump task layout unknown; waiting for the kernel event\n");
+        polled = NULL;
+    }
     failure_stage = "prepare and validate mailbox";
-    if (kwrite32(g_state_addr, ~0x10U) != 0 ||
+    if (kwrite32(g_state_addr, polled ? ~0U : ~0x10U) != 0 ||
         kwrite32(g_flags_addr, 0x210U) != 0 ||
         kread64_checked(g_buffer_slot, &buffer) != 0 ||
         kread64_checked(g_iommu_slot, &iommu) != 0 ||
@@ -1681,6 +1747,15 @@ static int send_sdbgp_packet_ex(void *request, uint32_t request_size,
             klog_printf("kstuff-ng: fpkg: [!] SDBGP response-buffer clear failed\n");
             goto out;
         }
+    }
+    if (polled) {
+        const uint8_t zero[sizeof(struct deci5s_cmd_hdr)] = {0};
+        failure_stage = "clear polled reply";
+        if (polled->offset < request_size ||
+            polled->offset > raw_size - sizeof(zero) ||
+            kernel_copyin(zero, buffer + polled->offset,
+                          sizeof(zero)) != 0)
+            goto out;
     }
     failure_stage = "copy source";
     uint32_t source_offset = source_offset_override ?
@@ -1738,6 +1813,21 @@ static int send_sdbgp_packet_ex(void *request, uint32_t request_size,
     submitted = 1;
     if (kwrite32(g_zcn_bar2 + kick, command) != 0) {
         klog_printf("kstuff-ng: fpkg: [!] SDBGP mailbox trigger failed\n");
+        goto out;
+    }
+    if (polled) {
+        failure_stage = "poll for response";
+        if (wait_polled_reply(buffer, polled) != 0) {
+            klog_printf("kstuff-ng: fpkg: [!] SDBGP polled reply missing\n");
+            goto out;
+        }
+        load_stamp("a53 polled reply seen");
+        failure_stage = "settle coredump task";
+        if (wait_coredump_task_idle() != 0) {
+            klog_printf("kstuff-ng: fpkg: [!] coredump task did not go idle\n");
+            goto out;
+        }
+        result = 0;
         goto out;
     }
     struct kevent event;
@@ -1837,6 +1927,9 @@ out:
                                  shadow);
         failure_reported = 1;
     }
+    /* WRITE_MEMORY batches are numerous; stamping them would flood klog. */
+    if (!write_count)
+        load_stamp("a53 request answered");
     if (fd >= 0) {
         uint32_t finish[2] = {8, 0};
         if (ioctl(fd, IOCTL_FINISH, finish) < 0) {
@@ -1851,6 +1944,8 @@ out:
             result = -1;
         }
     }
+    if (!write_count)
+        load_stamp("a53 request finished");
     if (result < 0 && !failure_reported)
         report_transport_failure("SDBGP", transaction, failure_stage,
                                  result, submitted, sequence, command,
@@ -1875,7 +1970,7 @@ static int send_sdbgp_packet(void *request, uint32_t request_size,
     return send_sdbgp_packet_ex(request, request_size, source, source_size,
                                   core1, far_write, buffer_out,
                                   write_arguments, write_count, worker_invoke,
-                                   0, 0, 0);
+                                   0, 0, 0, NULL);
 }
 
 static int write_items_on_core(enum a53_core_lane lane,
@@ -1961,7 +2056,8 @@ static int msgbuf_read_mdsr_fields(uint64_t address, uint64_t *offset,
 }
 
 int a53_transport_msgbuf_wait_quiet(void) {
-    enum { MAX_READS = 15, QUIET_READS = 3, QUIET_INTERVAL_US = 1000000 };
+    /* Still allows about 14 s for a busy ring to settle. */
+    enum { MAX_READS = 57, QUIET_READS = 3, QUIET_INTERVAL_US = 250000 };
     const uint64_t magic = 0xcbb3d18a1aa5daefULL;
     uint64_t oberon = 0, magic_600 = 0, magic_700 = 0, magic_780 = 0;
     if (!g_mp4sc ||
@@ -2143,9 +2239,10 @@ int a53_transport_msgbuf_read_window(uint32_t firmware, uint64_t address,
     packet.command.common.total_size = sizeof(packet.command);
     packet.command.common.type = SDBGP_GET_MSGBUF;
     uint64_t buffer = 0;
-    if (send_sdbgp_packet(&packet, sizeof(packet),
-                            NULL, 0, 0, 0,
-                            &buffer, NULL, 0, 0) != 0 || !buffer) {
+    const struct polled_reply polled = {.offset = PACKET_SIZE};
+    if (send_sdbgp_packet_ex(&packet, sizeof(packet), NULL, 0, 0, 0,
+                             &buffer, NULL, 0, 0, 0, 0, 0,
+                             &polled) != 0 || !buffer) {
         klog_printf("kstuff-ng: fpkg: [!] GET_MSGBUF safe-window read command failed\n");
         goto restore;
     }
@@ -2435,7 +2532,7 @@ static int msgbuf_publish_data_on_lane(uint32_t firmware, uint64_t data_pa,
                                     sizeof(publication) -
                                         (lane1 ? 0U : WRAPPER_SIZE),
                                     source, size, lane1, 1, NULL, NULL, 0, 0,
-                                    0x10000U, 0, 0);
+                                    0x10000U, 0, 0, NULL);
 restore:
     if (msgbuf_mdsr_restore(&mdsr) != 0) {
         fpkg_notify_critical("[!] CRITICAL FPKG install error: GET_MSGBUF data "
@@ -2549,9 +2646,12 @@ static int invoke_backtrace_on_core(
     const uint32_t request_size = sizeof(*packet) + plan_size -
                                   (core1 ? 0U : 0x40U);
     uint64_t buffer = 0;
+    const struct polled_reply polled = {.offset = request_size,
+                                        .worker_nonce = nonce};
     const int sent = send_sdbgp_packet_ex(
         request, request_size, NULL, 0, core1, 0, &buffer,
-        NULL, 0, write_backend && core1, 0, !write_backend, !core1);
+        NULL, 0, write_backend && core1, 0, !write_backend, !core1,
+        write_backend || !nonce ? NULL : &polled);
     const int decoded = sent == 0 ?
         read_worker_deci_result(buffer, request_size, nonce, out) : -1;
     free(packet);

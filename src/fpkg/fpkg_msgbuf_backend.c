@@ -1,4 +1,5 @@
 #include "fpkg_msgbuf_backend.h"
+#include "diag.h"
 #include "fpkg_msgbuf_layout.h"
 #include "fpkg_msgbuf_profile.h"
 #include "a53_transport.h"
@@ -460,6 +461,7 @@ static int msgbuf_install(void *context,
         klog_printf("kstuff-ng: fpkg: [!] MDSR did not stabilize before GET_MSGBUF\n");
         return FPKG_PATCH_FAILURE;
     }
+    load_stamp("a53 log ring quiet");
     deci_payload = malloc(request_bytes);
     if (!deci_payload ||
         read_dispatch_window(profile, publish_pa,

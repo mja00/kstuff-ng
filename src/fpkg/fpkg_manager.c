@@ -1,4 +1,5 @@
 #include "fpkg_manager.h"
+#include "diag.h"
 
 #include "a53_transport.h"
 #include <ps5/klog.h>
@@ -819,6 +820,7 @@ static int fpkg_manager_resume(struct power_monitor_state *monitor)
     if(!result)
         monitor->patch_reuse = FPKG_PATCH_REUSE_VERIFIED;
     klog_printf("kstuff-ng: fpkg-resume: manager: validation end rc=%d\n", result);
+    load_stamp("fpkg validation end");
     return result;
 }
 
