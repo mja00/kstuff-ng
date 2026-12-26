@@ -197,7 +197,7 @@ modules:
 
 BEARSSL_LIB := $(BEARSSL)/build/libbearssl.a
 BEARSSL_CC  := $(HOSTCC) -nostdlib -nostdinc -isystem $(BSD_HDRS) -O3 -march=znver2 -g \
-                -ffreestanding -ffunction-sections -fdata-sections -fvisibility=hidden \
+                -ffreestanding -fno-stack-protector -ffunction-sections -fdata-sections -fvisibility=hidden \
                 -include "$(abspath $(MODULE)/overrides.h)"
 
 $(BEARSSL_LIB): $(MODULE)/overrides.h | modules
@@ -277,6 +277,10 @@ src/uelf/uelf: $(wildcard src/uelf/*.c) $(wildcard src/uelf/*.h) \
 	  -DKSTUFF_OBS=$(KSTUFF_OBS) -DFPKG_ENABLE_FW_14_PLUS=$(FPKG_FW_14_PLUS) -DKSTUFF_KELF_NO_TF=$(KSTUFF_KELF_NO_TF) -DKSTUFF_FPKG_P2=$(KSTUFF_FPKG_P2) -DKSTUFF_FSELF_P3=$(KSTUFF_FSELF_P3) -DKSTUFF_FSELF_P3_DENY=$(KSTUFF_FSELF_P3_DENY) -DKSTUFF_FSELF_P3_NOXO=$(KSTUFF_FSELF_P3_NOXO) -DKSTUFF_KLOGK=$(KSTUFF_KLOGK) $(wildcard src/uelf/*.c) \
 	  $(BEARSSL_LIB) $(ISAL_LIB) \
 	  -o $@ -Wl,-z,max-page-size=4096
+	@# UELF has no TLS, so a stack-protector read of %fs:0x28 faults and hangs the console; some distro compilers enable it by default.
+	@if LC_ALL=C grep -q __stack_chk_fail $@; then \
+	  echo "error: $@ uses the stack protector; run make clean and rebuild" >&2; rm -f $@; exit 1; \
+	fi
 
 src/uelf/uelf.bin: src/uelf/uelf
 	$(HOSTOBJCOPY) --strip-all $< $@
