@@ -8,10 +8,13 @@
 extern char sceSblServiceMailbox[];
 extern char syscall_after[];
 
-static uint64_t relocated_worker(const struct fpkg_firmware_profile *profile)
+/* Plaintext mounts have no SBL key pair, and the native worker never returns for them. cleanup_resume clears the pending request and wakes the parked kthread instead. */
+static uint64_t relocated_resume_entry(const struct fpkg_firmware_profile *profile)
 {
+    uint64_t entry = profile->cleanup_resume ? profile->cleanup_resume
+                                             : profile->worker;
     return (uint64_t)(uintptr_t)sceSblServiceMailbox
-         + (profile->worker - profile->mailbox);
+         + (entry - profile->mailbox);
 }
 
 /* The UELF runs at CPL3. Arrange for the intercepted getppid syscall to
@@ -71,7 +74,7 @@ int try_schedule_fpkg_resume_worker(uint64_t *regs, const uint64_t *args,
         if(!error)
         {
             regs[RDI] = context;
-            regs[RIP] = relocated_worker(profile);
+            regs[RIP] = relocated_resume_entry(profile);
             return 1;
         }
     }
