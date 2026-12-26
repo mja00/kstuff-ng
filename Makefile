@@ -17,6 +17,8 @@ KSTUFF_RIK_PROBE ?= 0
 # 14.xx: build the KELF trap path without ring-0 single-step (the hypervisor never returns a kernel #DB)
 KSTUFF_KELF_NO_TF ?= 1
 KSTUFF_DIAG_SKIP_SHELLCORE ?= 0
+# Pause after each load marker so klog survives a panic; costs ~7 s per load
+KSTUFF_DIAG_SLOW ?= $(KSTUFF_RIK_PROBE)
 # 14.xx no-TF only: FPKG verifyImage via SblPfs:sx owner poisoning (P1) plus return-address hijack (P2)
 KSTUFF_FPKG_P2 ?= 1
 ifneq ($(KSTUFF_FPKG_P2),0)
@@ -46,6 +48,7 @@ endif
 endif
 KSTUFF_FSELF_P3_NOXO ?= 1
 CPPFLAGS += -Iinclude -Isrc/core -Isrc/uelf -Isrc/ldr -Isrc/fpkg -DKSTUFF_OBS=$(KSTUFF_OBS) -DFPKG_ENABLE_FW_14_PLUS=$(FPKG_FW_14_PLUS) -DFPKG_RESUME_TIMEOUT_US=$(FPKG_RESUME_TIMEOUT_US) -DKSTUFF_RIK_PROBE=$(KSTUFF_RIK_PROBE) -DKSTUFF_KELF_NO_TF=$(KSTUFF_KELF_NO_TF) -DKSTUFF_FPKG_P2=$(KSTUFF_FPKG_P2) -DKSTUFF_FSELF_P3=$(KSTUFF_FSELF_P3) -DKSTUFF_FSELF_P3_DENY=$(KSTUFF_FSELF_P3_DENY) -DKSTUFF_FSELF_P3_NOXO=$(KSTUFF_FSELF_P3_NOXO) -DKSTUFF_KLOGK=$(KSTUFF_KLOGK) -DKSTUFF_DIAG_SKIP_SHELLCORE=$(KSTUFF_DIAG_SKIP_SHELLCORE)
+CPPFLAGS += -DKSTUFF_DIAG_SLOW=$(KSTUFF_DIAG_SLOW)
 ifneq ($(KSTUFF_KELF_NO_TF),0)
 KELF_ASFLAGS := -DKELF_NO_TF
 endif

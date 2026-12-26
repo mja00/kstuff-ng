@@ -13,6 +13,7 @@
 #include <netinet/in.h>
 #include <netinet/ip6.h>
 #include "r0gdb.h"
+#include "diag.h"
 #include "offsets.h"
 #include "../../include/r0gdb-bootstrap.h"
 
@@ -339,7 +340,7 @@ static int r0gdb_setup(void)
     gate[4] = 6;
     copyin(offsets.idt+179*16, gate, 16);
     init_run = 1;
-    klog_printf("kstuff-ng: DIAG SET_OK r0gdb_setup done (idt gates installed)\n"); usleep(150000);
+    klog_printf("kstuff-ng: DIAG SET_OK r0gdb_setup done (idt gates installed)\n"); diag_settle(150000);
     return 0;
 }
 
@@ -474,7 +475,7 @@ int r0gdb_rik_probe(void)
     if(r0gdb_setup())
         return -1;
     klog_printf("kstuff-ng: RIK0 setup ok kstack=0x%lx kframe=0x%lx uretframe=0x%lx iret=0x%lx\n",
-        (unsigned long)kstack, (unsigned long)kframe, (unsigned long)uretframe, (unsigned long)iret); usleep(150000);
+        (unsigned long)kstack, (unsigned long)kframe, (unsigned long)uretframe, (unsigned long)iret); diag_settle(150000);
 
     // No TF: doreti's iretq consumes uretframe straight back to user, so only int9 + IST3 + the trampoline run.
     struct regs regs = {0};
@@ -482,7 +483,7 @@ int r0gdb_rik_probe(void)
     regs.rsp = uretframe;
     regs.eflags = 0x2;
     run_in_kernel(&regs);
-    klog_printf("kstuff-ng: RIK1 int9 trampoline ok (no #DB)\n"); usleep(150000);
+    klog_printf("kstuff-ng: RIK1 int9 trampoline ok (no #DB)\n"); diag_settle(150000);
 
     // The chain lives on the active CPU's original #DB IST stack, unused while r0gdb owns IST4; kstack is 8 mod 16 so callees see a normal entry alignment.
     uint64_t chain = kstack - 0x800;
@@ -490,31 +491,31 @@ int r0gdb_rik_probe(void)
     regs.rip = offsets.wrmsr_ret + 2; /* bare ret */
     regs.rax = 0x1111;
     run_in_kernel_rop(&regs, chain);
-    klog_printf("kstuff-ng: RIK2 ROP return ok rax=0x%llx (expect 0x1111)\n", regs.rax); usleep(150000);
+    klog_printf("kstuff-ng: RIK2 ROP return ok rax=0x%llx (expect 0x1111)\n", regs.rax); diag_settle(150000);
 
     // int9 enters CPL0 without swapgs, so kernel code sees the user GS base; point it at our CPU's pcpu.
     int cpu = find_current_tss_cpu();
     uint64_t pcpu = offsets.pcpu_array + (uint64_t)cpu * R0GDB_PCPU_STRIDE_7_PLUS;
     if(cpu < 0 || set_user_gsbase(pcpu))
     {
-        klog_printf("kstuff-ng: RIK3 set_user_gsbase failed cpu=%d\n", cpu); usleep(150000);
+        klog_printf("kstuff-ng: RIK3 set_user_gsbase failed cpu=%d\n", cpu); diag_settle(150000);
         r0gdb_restore_gates();
         init_run = 0;
         return -2;
     }
     klog_printf("kstuff-ng: RIK3 user gsbase=pcpu cpu=%d pcpu=0x%lx curthread=0x%lx\n",
-        cpu, (unsigned long)pcpu, (unsigned long)kread8(pcpu)); usleep(150000);
+        cpu, (unsigned long)pcpu, (unsigned long)kread8(pcpu)); diag_settle(150000);
 
     memset(&regs, 0, sizeof(regs));
     regs.rip = offsets.wrmsr_ret + 2;
     run_in_kernel_rop(&regs, chain);
-    klog_printf("kstuff-ng: RIK4 ROP return with kernel gs ok\n"); usleep(150000);
+    klog_printf("kstuff-ng: RIK4 ROP return with kernel gs ok\n"); diag_settle(150000);
 
     // The IST page may be too shallow for uma, so run malloc on our own kernel stack, deep enough that the copyin syscalls before int9 can't reach the chain.
     uint64_t rsp0 = 0;
     copyout(&rsp0, offsets.tss_array + (uint64_t)cpu * 0x68 + 4, sizeof(rsp0));
     uint64_t td_chain = ((rsp0 - 0x2000) & ~0xfull) | 8;
-    klog_printf("kstuff-ng: RIK7 rsp0=0x%lx td_chain=0x%lx\n", (unsigned long)rsp0, (unsigned long)td_chain); usleep(150000);
+    klog_printf("kstuff-ng: RIK7 rsp0=0x%lx td_chain=0x%lx\n", (unsigned long)rsp0, (unsigned long)td_chain); diag_settle(150000);
     for(int i = 0; i < 2; i++)
     {
         memset(&regs, 0, sizeof(regs));
@@ -523,12 +524,12 @@ int r0gdb_rik_probe(void)
         regs.rsi = offsets.M_something;
         regs.rdx = 1; /* M_NOWAIT: IF is clear for the whole call */
         run_in_kernel_rop(&regs, td_chain);
-        klog_printf("kstuff-ng: RIK8.%d kernel malloc(0x100) = 0x%llx\n", i, regs.rax); usleep(150000);
+        klog_printf("kstuff-ng: RIK8.%d kernel malloc(0x100) = 0x%llx\n", i, regs.rax); diag_settle(150000);
     }
 
     r0gdb_restore_gates();
     init_run = 0;
-    klog_printf("kstuff-ng: RIK6 gates restored\n"); usleep(150000);
+    klog_printf("kstuff-ng: RIK6 gates restored\n"); diag_settle(150000);
     return 0;
 }
 #endif
@@ -551,9 +552,9 @@ static int r0gdb_trace(size_t trace_size)
     {
         if(r0gdb_setup())
             goto fail_trace_setup;
-        klog_printf("kstuff-ng: DIAG TRC_SETUP_OK calling first run_in_kernel (wrmsr MSR_SF_MASK)\n"); usleep(150000);
+        klog_printf("kstuff-ng: DIAG TRC_SETUP_OK calling first run_in_kernel (wrmsr MSR_SF_MASK)\n"); diag_settle(150000);
         r0gdb_wrmsr(0xc0000084, r0gdb_rdmsr(0xc0000084) & -0x101);
-        klog_printf("kstuff-ng: DIAG TRC_MSR_OK run_in_kernel works\n"); usleep(150000);
+        klog_printf("kstuff-ng: DIAG TRC_MSR_OK run_in_kernel works\n"); diag_settle(150000);
         char* stack = mmap(0, 16384, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANON, -1, 0);
         if(stack == MAP_FAILED)
             goto fail_trace_setup;
@@ -719,7 +720,7 @@ uint64_t r0gdb_kfncall(uint64_t fn, ...)
     fncall_fn = fn;
     if(r0gdb_instrument(0))
         return 0;
-    klog_printf("kstuff-ng: DIAG KF_INSTR_OK instrument+trace returned; about to trace getpid\n"); usleep(150000);
+    klog_printf("kstuff-ng: DIAG KF_INSTR_OK instrument+trace returned; about to trace getpid\n"); diag_settle(150000);
     void(*p_getpid)(void) = WRAPPER(getpid);
     trace_prog = getpid_to_fncall;
     if(!sys_getpid)

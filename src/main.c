@@ -27,6 +27,7 @@ static int status_copyout(uint64_t kaddr, void* dst, size_t len)
 #include <stdarg.h>
 #include <stdio.h>
 #include <time.h>
+#include "diag.h"
 #endif
 extern uint64_t kstuff_shared_area_kernel;
 #endif
@@ -276,6 +277,7 @@ int sceKernelSetProcessName(const char *name);
 int main(void)
 {
     sceKernelSetProcessName("kstuff.elf");
+    load_stamp("start");
     payload_args_t* args = payload_get_args();
     if(!args)
     {
@@ -309,6 +311,7 @@ int main(void)
                        (uintptr_t)&bootstrap,
                        args->kdata_base_addr);
     klog_printf("kstuff-ng: core_main returned %d\n", rv);
+    load_stamp("core_main returned");
     if(rv != 0)
         return rv;
 
@@ -331,6 +334,7 @@ int main(void)
     int shellui_rv = start_shellui_patch_thread(fpkg_supported);
     klog_printf("kstuff-ng: start_shellui_patch_thread -> %d\n", shellui_rv);
 
+    load_stamp("load complete");
     int fpkg_monitor_rv = 0;
     if(fpkg_supported)
     {

@@ -187,6 +187,7 @@ The output is **`kstuff.elf`** in the repository root. To reproduce a specific p
 | :--- | :--- | :--- |
 | `PS5_PAYLOAD_SDK` | Set to your SDK installation | Selects the PS5 toolchain and target headers/libraries. |
 | `KSTUFF_OBS` | `0` | Set to `1` to compile additional observation counters. |
+| `KSTUFF_DIAG_SLOW` | `0` | Set to `1` when chasing a load panic: pauses after each load marker so the log gets out. Adds about 7 seconds. |
 | `FPKG_FW_14_PLUS` | `1` | Enables the optional FPKG policy described above. |
 | `KSTUFF_KELF_NO_TF` | `1` | 14.xx no-TF trap path. |
 | `KSTUFF_FPKG_P2` | `1` | No-TF FPKG hooks (needs `KSTUFF_KELF_NO_TF=1`). |
